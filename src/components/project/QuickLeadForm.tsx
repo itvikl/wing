@@ -8,7 +8,8 @@ import { getAttribution, newEventId, trackEvent } from '@/lib/tracking';
 import { localePath } from '@/lib/contact';
 
 const FIELD =
-  'w-full rounded-none border-0 border-b border-neutral-100/35 bg-transparent px-0 py-2 text-base text-neutral-100 placeholder:text-neutral-100/0 focus:border-accent-light focus:outline-none';
+  'w-full rounded-none border-0 border-b border-neutral-100/45 bg-transparent px-0 py-3 text-lg text-neutral-100 focus:border-accent-light focus:outline-none';
+const LABEL = 'grid gap-1.5 font-display text-base text-neutral-100/85';
 
 /**
  * Name, phone, email and an arrow, on the edge of a project's opening photo:
@@ -61,24 +62,24 @@ export function QuickLeadForm({ title, text, sentText, project }: { title: strin
   return (
     <form
       onSubmit={handleSubmit}
-      className="grid items-end gap-x-6 gap-y-4 rounded-[22px] border border-white/10 bg-primary/85 px-7 py-6 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.45)] backdrop-blur-xl lg:grid-cols-[minmax(0,1.15fr)_repeat(3,minmax(0,1fr))_auto]"
+      className="grid items-end gap-x-8 gap-y-5 rounded-3xl border border-white/15 bg-primary/90 px-8 py-8 shadow-[0_28px_70px_-14px_rgba(0,0,0,0.5)] backdrop-blur-xl md:px-10 lg:grid-cols-[auto_repeat(3,minmax(0,1fr))_auto]"
     >
-      <div className="pb-1">
-        <p className="font-display text-2xl font-semibold text-neutral-100">{title}</p>
-        {text && <p className="mt-1 text-sm font-light text-neutral-200/80">{text}</p>}
+      <div className="pb-2">
+        <p className="font-display text-[28px] font-semibold leading-tight text-neutral-100 lg:whitespace-nowrap xl:text-[32px]">{title}</p>
+        {text && <p className="mt-2 text-base font-light text-neutral-200/85">{text}</p>}
       </div>
 
       {status === 'sent' ? (
-        <p role="status" className="pb-2 text-lg text-accent-light lg:col-span-4">
+        <p role="status" className="pb-3 font-display text-xl text-accent-light lg:col-span-4">
           {sentText}
         </p>
       ) : (
         <>
-          <label className="grid gap-1 text-sm text-neutral-200/80">
+          <label className={LABEL}>
             {t('name')}
             <input name="name" required maxLength={200} autoComplete="name" className={FIELD} />
           </label>
-          <label className="grid gap-1 text-sm text-neutral-200/80">
+          <label className={LABEL}>
             {t('phone')}
             <input
               name="phone"
@@ -92,7 +93,7 @@ export function QuickLeadForm({ title, text, sentText, project }: { title: strin
               className={`${FIELD} rtl:text-right`}
             />
           </label>
-          <label className="grid gap-1 text-sm text-neutral-200/80">
+          <label className={LABEL}>
             {t('email')}
             <input name="email" type="email" maxLength={200} autoComplete="email" dir="ltr" className={`${FIELD} rtl:text-right`} />
           </label>
@@ -100,9 +101,9 @@ export function QuickLeadForm({ title, text, sentText, project }: { title: strin
             type="submit"
             disabled={status === 'sending'}
             aria-label={t('submit')}
-            className="flex h-14 w-14 items-center justify-center rounded-full bg-accent text-primary-dark transition-[background-color,transform] hover:bg-accent-light hover:-translate-x-0.5 disabled:opacity-60 ltr:hover:translate-x-0.5"
+            className="flex h-16 w-16 items-center justify-center rounded-full bg-accent text-primary-dark transition-[background-color,transform] hover:bg-accent-light hover:-translate-x-0.5 disabled:opacity-60 ltr:hover:translate-x-0.5"
           >
-            <svg viewBox="0 0 24 24" className="h-6 w-6 ltr:rotate-180" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <svg viewBox="0 0 24 24" className="h-7 w-7 ltr:rotate-180" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M19 12H5M11 6l-6 6 6 6" />
             </svg>
           </button>
@@ -110,7 +111,7 @@ export function QuickLeadForm({ title, text, sentText, project }: { title: strin
       )}
 
       {status !== 'sent' && (
-        <p className="text-xs text-neutral-200/60 lg:col-span-5">
+        <p className="text-sm text-neutral-200/65 lg:col-span-5">
           {t('privacyNote')}{' '}
           <a href={localePath(locale, '/privacy')} target="_blank" className="underline underline-offset-2 hover:text-accent-light">
             {t('privacyLink')}

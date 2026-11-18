@@ -34,7 +34,8 @@ export function UnitTypes({ units, labels, still = false }: { units: ProjectView
 
   return (
     <div className={`grid items-start gap-8 ${hasPlans ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:gap-12' : ''}`}>
-      <ul className="border-t border-white/10">
+      {/* Without plans the rows needn't span the page: two columns from md up. */}
+      <ul className={hasPlans ? 'border-t border-white/10' : 'border-t border-white/10 md:columns-2 md:gap-x-12 [&>li]:break-inside-avoid'}>
         {units.map((u, i) => {
           const soldOut = u.left === 0;
           const on = hasPlans && i === active;

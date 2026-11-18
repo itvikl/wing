@@ -245,7 +245,8 @@ export function LeadForm({
   if (!overlay) {
     return (
       <section id="contact" className="flex justify-center px-4 py-16 text-white sm:px-6 sm:py-20 md:py-24">
-        <div className={card}>{content}</div>
+        {/* A project page's short form gets more room: fewer fields, read at a glance. */}
+        <div className={compact ? `${card.replace('max-w-xl', 'max-w-2xl')} text-lg sm:px-14` : card}>{content}</div>
       </section>
     );
   }

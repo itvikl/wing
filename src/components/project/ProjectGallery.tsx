@@ -51,6 +51,15 @@ export function ProjectGallery({
   }, [open, close, step, rtl]);
 
   const label = (i: number) => `${alt} — ${i + 1}/${count}`;
+  // The last photo stretches over whatever a short last row leaves empty, at
+  // the row's height, so the grid never ends with a hole. Desktop: the first
+  // photo takes 2×2 of 3 columns; phone: the first takes a whole row of 2.
+  const deskGap = (3 - ((count + 3) % 3)) % 3;
+  const phoneGap = (count + 1) % 2;
+  const lastClass = [
+    phoneGap ? 'col-span-2 aspect-[8/3]' : '',
+    deskGap === 1 ? 'md:col-span-2 md:aspect-[8/3]' : deskGap === 2 ? 'md:col-span-3 md:aspect-[4/1]' : 'md:col-span-1 md:aspect-[4/3]',
+  ].join(' ');
 
   return (
     <>
@@ -66,7 +75,7 @@ export function ProjectGallery({
             }}
             aria-label={label(i)}
             className={`group relative aspect-[4/3] overflow-hidden rounded-2xl border border-white/10 bg-primary ${
-              i === 0 ? 'col-span-2 md:row-span-2 md:aspect-auto' : ''
+              i === 0 ? 'col-span-2 md:row-span-2 md:aspect-auto' : i === count - 1 && count > 1 ? lastClass : ''
             }`}
           >
             <Image

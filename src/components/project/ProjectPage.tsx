@@ -245,7 +245,7 @@ export function ProjectPage({
               <div key={st.index} className="flex flex-col gap-2 border-t border-accent/55 pt-6">
                 <dt className="font-display text-[17px] font-medium text-accent-light">{st.label}</dt>
                 <dd className="m-0 flex flex-col gap-2">
-                  <span className="font-display text-5xl leading-none text-neutral-100 tabular-nums md:text-6xl">
+                  <span className={`font-display leading-none text-neutral-100 tabular-nums ${st.value.length > 8 ? 'text-4xl md:text-[2.75rem]' : 'text-5xl md:text-6xl'}`}>
                     <Ltr>{st.value}</Ltr>
                   </span>
                   {st.note && <span className="text-base font-light leading-relaxed text-neutral-200/80">{st.note}</span>}
