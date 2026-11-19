@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { submitLead } from '@/lib/leads';
 import { composePhone, guessCountry } from '@/lib/dialCodes';
-import { getAttribution, newEventId, trackEvent } from '@/lib/tracking';
+import { getAttribution, newEventId, reportStat, trackEvent } from '@/lib/tracking';
 import { localePath } from '@/lib/contact';
 
 const FIELD =
@@ -52,6 +52,7 @@ export function QuickLeadForm({ title, text, sentText, project }: { title: strin
         attribution: getAttribution(),
       });
       trackEvent('Lead', { content_name: `Project: ${project}` }, eventId);
+      reportStat('lead_other');
       setStatus('sent');
     } catch (error) {
       console.error('Quick lead failed', error);

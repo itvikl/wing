@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { mountScrollWorld } from '@/lib/scrollWorld';
-import { SECTION_VH, CONN_VH, computeTrackVh, BOULEVARD_ZOOM, STATION_REST_S, STATION_STILLS, FLIGHT_SECONDS, STEP_PLAYBACK_RATE, ENTRY_CALM_FROM_S } from '@/lib/seeWingsTiming';
+import { SECTION_VH, CONN_VH, computeTrackVh, BOULEVARD_ZOOM, STATION_REST_S, STATION_STILLS, FLIGHT_SECONDS, STEP_PLAYBACK_RATE, ENTRY_CALM_FROM_S, flightVh } from '@/lib/seeWingsTiming';
 import { SeeWingsCues } from './SeeWingsCues';
 import { SeeWingsSplash } from './SeeWingsSplash';
+import { SeeWingsSkip } from './SeeWingsSkip';
+import { reportStat, trackCustom } from '@/lib/tracking';
 import type { Locale } from '@/i18n/request';
 import type { TextSizes } from '@/lib/content/schema';
 
@@ -64,6 +66,8 @@ export function SeeWingsExperience({
   persistentTopbar = false,
   phone,
   email,
+  skipLabel,
+  stats = false,
 }: {
   locale: Locale;
   sections: SeeWingsSection[];
@@ -98,6 +102,13 @@ export function SeeWingsExperience({
   phone?: { href: string; label: string; aria: string };
   /** The office email for the topbar (admin Footer section); none hides it. */
   email?: { href: string; label: string; aria: string };
+  /**
+   * The skip button's words. Only on a page with projects below the flight;
+   * none hides the button.
+   */
+  skipLabel?: string;
+  /** Count this page's visits, stops and hand-off in the admin's Reports screen. */
+  stats?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
@@ -247,6 +258,61 @@ export function SeeWingsExperience({
       if (engine.flyToEnd?.()) e.preventDefault();
     };
     document.addEventListener('click', onContactClick, true);
+
+    // How far visits get, for the admin's Reports screen (lib/stats/events):
+    // each stop once per page load, and the end when the hand-off plays. A
+    // skip cuts through every stop in one go, so it counts as a skip only.
+    let reachedStop = 0;
+    let skipped = false;
+    const STOP_STATS = ['stop_1', 'stop_2', 'stop_3', 'stop_4'] as const;
+    const onStatsScroll = () => {
+      if (skipped) return;
+      const t = (window.scrollY / (trackVh * flightVh())) * FLIGHT_SECONDS;
+      for (let i = reachedStop + 1; i < STATION_REST_S.length && i <= STOP_STATS.length; i++) {
+        if (t < STATION_REST_S[i] - 0.1) break;
+        reachedStop = i;
+        reportStat(STOP_STATS[i - 1]);
+        trackCustom('flight_stop', { stop: i });
+      }
+    };
+    const onStatsEnd = () => {
+      if (skipped) return;
+      reportStat('end');
+      trackCustom('flight_end');
+    };
+    if (stats) {
+      reportStat('view');
+      window.addEventListener('scroll', onStatsScroll, { passive: true });
+      window.addEventListener('sw:portal', onStatsEnd);
+    }
+
+    // The skip button (and any link to #projects on this page): no flight,
+    // straight to the projects below the lead form. The engine cuts to the
+    // end and plays its hand-off; then the page glides down to the projects.
+    const onProjectsClick = (e: MouseEvent) => {
+      const link = (e.target as Element | null)?.closest?.('a');
+      if (!link || link.hash !== '#projects' || link.pathname !== window.location.pathname) return;
+      const target = document.getElementById('projects');
+      if (!target) return;
+      // Set first: the hand-off's own sw:portal fires inside skipToEnd, and
+      // must not count the skip as having reached the end.
+      const wasSkipped = skipped;
+      skipped = true;
+      const done = engine.skipToEnd?.();
+      if (!done) {
+        skipped = wasSkipped;
+        return;
+      }
+      e.preventDefault();
+      if (stats) reportStat('skip');
+      trackCustom('flight_skip', { from_stop: reachedStop });
+      done.then(() => {
+        const lenis = (window as Window & { __lenis?: { scrollTo(t: Element, o?: object): void } }).__lenis;
+        if (lenis) lenis.scrollTo(target, { duration: 1.1, easing: (t: number) => 1 - Math.pow(1 - t, 3), force: true });
+        else target.scrollIntoView({ behavior: 'smooth' });
+      });
+    };
+    document.addEventListener('click', onProjectsClick, true);
     let cancelled = false;
     Promise.resolve(engine.firstPainted).then(() => { if (!cancelled) setSsrPoster(false); });
     // Without this, a remount (StrictMode's dev double-invoke, or any future
@@ -257,10 +323,13 @@ export function SeeWingsExperience({
     return () => {
       cancelled = true;
       document.removeEventListener('click', onContactClick, true);
+      document.removeEventListener('click', onProjectsClick, true);
+      window.removeEventListener('scroll', onStatsScroll);
+      window.removeEventListener('sw:portal', onStatsEnd);
       engine.dispose();
       Object.keys(SW_THEME_VARS).forEach((k) => root.style.removeProperty(k));
     };
-  }, [locale, sections, navLinks, brandCta, brandCtaSize, media, pathname, persistentTopbar, phone, email]);
+  }, [locale, sections, navLinks, brandCta, brandCtaSize, media, pathname, persistentTopbar, phone, email, stats, trackVh]);
 
   const homeHref = locale === 'en' ? '/' : `/${locale}`;
 
@@ -300,6 +369,7 @@ export function SeeWingsExperience({
         sizes={opening?.title ? opening.sizes : undefined}
       />
       <SeeWingsCues cues={cues} trackVh={trackVh} ctaLabel={ctaPrimary} ctaHref={`${homeHref}#contact`} ctaSize={ctaPrimarySize} />
+      {skipLabel && <SeeWingsSkip label={skipLabel} href={`${homeHref}#projects`} trackVh={trackVh} />}
     </>
   );
 }

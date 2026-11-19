@@ -32,7 +32,7 @@ type CueRow = { he: Cue; en: Cue };
 
 type Data = {
   // The section's text sizes ride along here: the button is the only sized field outside the cues.
-  cta: Record<ContentLocale, { ctaPrimary: string; ctaSecondary: string; sizes: Record<string, number> }>;
+  cta: Record<ContentLocale, { ctaPrimary: string; ctaSecondary: string; skipLabel: string; sizes: Record<string, number> }>;
   scenes: SceneRow[];
   /** Every cue, the first included: it's a caption of its own, apart from Hero's opening screen. */
   cues: CueRow[];
@@ -137,6 +137,7 @@ export function SeeWingsForm({
       cues: data.cues.map((c) => c.he),
       ctaPrimary: data.cta.he.ctaPrimary,
       ctaSecondary: data.cta.he.ctaSecondary,
+      skipLabel: data.cta.he.skipLabel,
       sizes: data.cta.he.sizes,
       // The first cue now saves as its own copy instead of echoing Hero.
       firstCueOwn: true,
@@ -146,6 +147,7 @@ export function SeeWingsForm({
       cues: data.cues.map((c) => c.en),
       ctaPrimary: data.cta.en.ctaPrimary,
       ctaSecondary: data.cta.en.ctaSecondary,
+      skipLabel: data.cta.en.skipLabel,
       sizes: data.cta.en.sizes,
       firstCueOwn: true,
     });
@@ -165,8 +167,8 @@ export function SeeWingsForm({
   const { data, setData, saving, saved, error, handleSubmit } = useSectionForm<Data>(
     {
       cta: {
-        he: { ctaPrimary: initial.he.ctaPrimary, ctaSecondary: initial.he.ctaSecondary, sizes: initial.he.sizes ?? {} },
-        en: { ctaPrimary: initial.en.ctaPrimary, ctaSecondary: initial.en.ctaSecondary, sizes: initial.en.sizes ?? {} },
+        he: { ctaPrimary: initial.he.ctaPrimary, ctaSecondary: initial.he.ctaSecondary, skipLabel: initial.he.skipLabel, sizes: initial.he.sizes ?? {} },
+        en: { ctaPrimary: initial.en.ctaPrimary, ctaSecondary: initial.en.ctaSecondary, skipLabel: initial.en.skipLabel, sizes: initial.en.sizes ?? {} },
       },
       scenes: toSceneRows(initial.he.sections, initial.en.sections, initial.media.sections),
       cues: toCueRows(initial.he.cues, initial.en.cues),
@@ -183,6 +185,7 @@ export function SeeWingsForm({
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField label="כפתור ראשי" value={value.ctaPrimary} jump="ctaPrimary" {...sizeField(value.sizes, 'ctaPrimary', (sizes) => update({ sizes }))} onChange={(v) => update({ ctaPrimary: v })} />
         <TextField label="כפתור משני" value={value.ctaSecondary} jump="ctaSecondary" onChange={(v) => update({ ctaSecondary: v })} />
+        <TextField label="כפתור דילוג לפרויקטים" value={value.skipLabel} jump="skipLabel" onChange={(v) => update({ skipLabel: v })} />
       </div>
     );
   }

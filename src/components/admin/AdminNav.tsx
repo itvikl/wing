@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { visibleGroups } from '@/lib/admin/sections';
-import { canManageUsers, type AdminAccess } from '@/lib/auth/roles';
+import { canManageUsers, canViewReports, type AdminAccess } from '@/lib/auth/roles';
 
 /**
  * The admin's screens in their groups, only those this person may edit (plus
@@ -24,6 +24,18 @@ export function AdminNav({ access, onNavigate }: { access: AdminAccess; onNaviga
       >
         סקירה כללית
       </Link>
+      {canViewReports(access) && (
+        <Link
+          href="/admin/reports"
+          onClick={onNavigate}
+          aria-current={pathname.startsWith('/admin/reports') ? 'page' : undefined}
+          className={`-mt-5 rounded-lg px-3 py-2 text-sm transition-colors ${
+            pathname.startsWith('/admin/reports') ? 'bg-white/10 text-neutral-100' : 'text-neutral-200 hover:bg-white/5'
+          }`}
+        >
+          דוחות
+        </Link>
+      )}
       {visibleGroups(access).map((group) => (
         <div key={group.title}>
           <div className="mb-2 px-3 text-[11px] font-medium uppercase tracking-[0.14em] text-accent-light/80">{group.title}</div>

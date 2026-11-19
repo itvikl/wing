@@ -704,6 +704,27 @@ function mountScrollWorld(container, config) {
     return true;
   }
 
+  // The skip button: no flight at all. Cuts to the end and plays the hand-off
+  // from wherever the camera is (the stage's zoom + dissolve covers the cut),
+  // so the page below is revealed at once, even while the clip is still
+  // downloading. Resolves once that page is in flow with scroll at its top,
+  // for the host to carry on from there; null if a hand-off is already running.
+  function skipToEnd() {
+    if (portalLocking || disposed) return null;
+    if (gated) openGate();
+    clearTimeout(idleTimer);
+    clearTimeout(stepTimer); stepTimer = null; stepping = false;
+    hideRestStills();
+    return new Promise(resolve => {
+      // Two frames: PortalReveal unpins on a React render of its own.
+      const settle = () => requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      if (portalPlayed) { cutTo(contentTopY()); settle(); return; }
+      window.addEventListener('sw:portal-done', settle, { once: true });
+      cutTo(totalW * vh + 2);
+      playPortalTransition();
+    });
+  }
+
   function loadClip(s) {
     // Under prefers-reduced-motion we never load the clips at all — the stills stay up
     // and simply cross-dissolve as you scroll. No scrubbed video motion, no decode cost.
@@ -942,6 +963,8 @@ function mountScrollWorld(container, config) {
     const lenis = window.__lenis;
     if (lenis) lenis.start();
   }
+  // Where the page below the flight starts: past the track and its padding.
+  function contentTopY() { return (totalW + Math.max(CROSSFADE, 0.7)) * vh; }
   function playPortalTransition() {
     if (portalLocking || portalPlayed) return;
     portalLocking = true;
@@ -964,7 +987,7 @@ function mountScrollWorld(container, config) {
       // with a second timer of their own, the page could paint unpinned while
       // the scroll still sat at the threshold, ~a viewport short of the target.
       window.dispatchEvent(new CustomEvent('sw:portal-done'));
-      const targetY = (totalW + Math.max(CROSSFADE, 0.7)) * vh;
+      const targetY = contentTopY();
       const lenis = window.__lenis;
       if (lenis) {
         lenis.scrollTo(targetY, { immediate: true, force: true });
@@ -1139,7 +1162,7 @@ function mountScrollWorld(container, config) {
   const firstStill = SEGMENTS[0].img;
   const firstPainted = (firstStill.src ? firstStill.decode() : Promise.resolve()).catch(() => {});
 
-  return { dispose, firstPainted, flyToEnd };
+  return { dispose, firstPainted, flyToEnd, skipToEnd };
 }
 
 function seedParticles(host, reduce) {

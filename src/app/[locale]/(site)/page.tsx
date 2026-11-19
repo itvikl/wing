@@ -11,6 +11,7 @@ import { PortalReveal } from '@/components/PortalReveal';
 import { ScrollProgress } from '@/components/ScrollProgress';
 import { LeadForm } from '@/components/LeadForm';
 import { Footer } from '@/components/Footer';
+import { Projects } from '@/components/Projects';
 
 // Every string on the site comes from the Firestore content doc (see
 // i18n/request.ts -> getLocaleText). That's a raw Admin SDK read, not a fetch,
@@ -32,7 +33,7 @@ export default async function HomePage({ params: { locale } }: { params: { local
   const text = await getLocaleText(locale);
   const opening = { eyebrow: hero('eyebrow'), title: hero('headline'), sizes: text.hero.sizes };
   const media = await getSiteMedia();
-  const showProjects = await hasPublishedProjects();
+  const showProjects = (await hasPublishedProjects());
   const sections = t.raw('sections') as SeeWingsSection[];
   const cues = t.raw('cues') as { eyebrow: string; title: string; body?: string; extra?: { label: string; value: string }[]; sizes?: TextSizes }[];
   const trackVh = computeTrackVh(sections.length, media.seeWings.connectors);
@@ -71,6 +72,8 @@ export default async function HomePage({ params: { locale } }: { params: { local
         email={email}
         seamlessHandoff
         persistentTopbar
+        skipLabel={showProjects ? t('skipLabel') : undefined}
+        stats
       />
 
       <SmoothScrollProvider>
@@ -78,6 +81,9 @@ export default async function HomePage({ params: { locale } }: { params: { local
           <ScrollProgress trackVh={trackVh} />
           <main>
             <LeadForm variant="overlay" sizes={text.leadForm.sizes} />
+            {/* Under the form, so the flight still lands on the form's frame;
+                the flight's skip button comes straight here. */}
+            <Projects home />
           </main>
           {/* The page's only place for the phone, email and the legal pages
               once the flight's topbar is all that's left above the form. */}

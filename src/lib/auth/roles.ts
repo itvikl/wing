@@ -40,6 +40,11 @@ export function canPublish(access: AdminAccess): boolean {
   return access.role === 'owner' || access.role === 'editor';
 }
 
+/** The Reports screen: visit counts for the whole site, so not for limited editors. */
+export function canViewReports(access: AdminAccess): boolean {
+  return access.role === 'owner' || access.role === 'editor';
+}
+
 export function canManageUsers(access: AdminAccess): boolean {
   return access.role === 'owner';
 }

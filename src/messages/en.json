@@ -66,6 +66,7 @@
     ],
     "ctaPrimary": "Contact Us",
     "ctaSecondary": "Back to Wings",
+    "skipLabel": "Skip to projects",
     "cues": [
       {
         "eyebrow": "Jerusalem, Then and Now",

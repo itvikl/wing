@@ -123,6 +123,8 @@ export const seeWingsTextSchema = z.object({
   sections: z.array(seeWingsSectionTextSchema),
   ctaPrimary: z.string(),
   ctaSecondary: z.string(),
+  /** The button on the flight that skips it and goes straight to the projects. */
+  skipLabel: z.string(),
   cues: z.array(cueSchema),
   // Set once the first cue has been saved as copy of its own. Until then it
   // echoes Hero (see getLocaleText), as it did before it could be edited.

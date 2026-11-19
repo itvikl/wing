@@ -2,6 +2,8 @@
 // Every call is a no-op when the pixel isn't installed (no META_PIXEL_ID), so
 // the site behaves the same with or without it.
 
+import type { StatEvent } from './stats/events';
+
 type Fbq = (...args: unknown[]) => void;
 
 declare global {
@@ -18,6 +20,41 @@ export function trackEvent(name: string, params?: Record<string, unknown>, event
     window.fbq?.('track', name, params ?? {}, eventId ? { eventID: eventId } : undefined);
     // Ready for a future Google Tag Manager container: it reads this queue.
     window.dataLayer?.push({ event: name, ...params, eventId });
+  } catch {
+    // Measurement must never break the page.
+  }
+}
+
+/**
+ * A custom (non-standard) event for the ad and tag tools: Meta's trackCustom
+ * and the Tag Manager queue. Both are no-ops until they're installed.
+ */
+export function trackCustom(name: string, params?: Record<string, unknown>) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.fbq?.('trackCustom', name, params ?? {});
+    window.dataLayer?.push({ event: name, ...params });
+  } catch {
+    // Measurement must never break the page.
+  }
+}
+
+const reported = new Set<StatEvent>();
+
+/**
+ * Counts an event in the site's own Reports screen (admin), once per page load.
+ * Automated browsers are left out of the live counts, so test runs and
+ * crawlers that run scripts don't inflate them.
+ */
+export function reportStat(event: StatEvent) {
+  if (typeof window === 'undefined' || reported.has(event)) return;
+  reported.add(event);
+  try {
+    if (navigator.webdriver && process.env.NODE_ENV === 'production') return;
+    const device = window.matchMedia('(hover: none) and (pointer: coarse)').matches ? 'phone' : 'desktop';
+    const body = JSON.stringify({ event, device });
+    const sent = navigator.sendBeacon?.('/api/track', new Blob([body], { type: 'application/json' }));
+    if (!sent) void fetch('/api/track', { method: 'POST', body, headers: { 'Content-Type': 'application/json' }, keepalive: true }).catch(() => {});
   } catch {
     // Measurement must never break the page.
   }

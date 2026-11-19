@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { submitLead } from '@/lib/leads';
 import { Sized, sizeStyle } from '@/lib/textSize';
 import { DIAL_CODES, composePhone, guessCountry } from '@/lib/dialCodes';
-import { getAttribution, newEventId, trackEvent } from '@/lib/tracking';
+import { getAttribution, newEventId, reportStat, trackEvent } from '@/lib/tracking';
 import { localePath, whatsappHref } from '@/lib/contact';
 import type { TextSizes } from '@/lib/content/schema';
 import { WhatsAppGlyph } from './icons';
@@ -127,6 +127,8 @@ export function LeadForm({
         attribution: getAttribution(),
       });
       trackEvent('Lead', { content_name: project ? `Project: ${project}` : 'Lead form', lead_purpose: purpose || undefined }, eventId);
+      // The home page's form ends the Reports funnel; any other is counted apart.
+      reportStat(overlay ? 'lead' : 'lead_other');
       form.reset();
       setStatus('success');
     } catch (error) {
