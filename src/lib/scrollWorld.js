@@ -516,14 +516,30 @@ function mountScrollWorld(container, config) {
     const easing = trapezoid(Math.min(rampIn / dur, 0.5), Math.min(STEP_RAMP_S / dur, 0.5));
     stepping = true;
     clearTimeout(idleTimer);
+    // Leaving a stop that shows a sharp still: fade the still out first and
+    // only then move, or the still and the moving clip cross-dissolve into a
+    // double picture (the camera is fast at these stops).
+    const hold = hideRestStills() ? REST_OUT_MS : 0;
     // Released on a timer rather than Lenis' onComplete, which never fires if
     // something stops the animation midway — that would leave every later
     // gesture ignored for the rest of the visit.
     clearTimeout(stepTimer);
-    stepTimer = setTimeout(() => { stepping = false; stepTimer = null; }, dur * 1000 + 80);
-    const lenis = window.__lenis;
-    if (lenis && lenis.scrollTo) lenis.scrollTo(targetY, { duration: dur, easing, force: true });
-    else window.scrollTo({ top: targetY, behavior: 'smooth' });
+    stepTimer = setTimeout(() => { stepping = false; stepTimer = null; }, dur * 1000 + 80 + hold);
+    const go = () => {
+      const lenis = window.__lenis;
+      if (lenis && lenis.scrollTo) lenis.scrollTo(targetY, { duration: dur, easing, force: true });
+      else window.scrollTo({ top: targetY, behavior: 'smooth' });
+    };
+    if (hold) setTimeout(go, hold); else go();
+  }
+  // Matches the rest still's fade-out in the CSS (.sw-scene__rest).
+  const REST_OUT_MS = 180;
+  function hideRestStills() {
+    let any = false;
+    for (const seg of SEGMENTS) for (const r of seg.rests || []) {
+      if (r.on) { r.on = false; r.img.classList.remove('is-on'); any = true; }
+    }
+    return any;
   }
   // ---- instant scrub (`config.instantScrub`): the wheel drives the flight
   // with no smoothing tail. Lenis' lerp and the clip's own easing (cur →
@@ -875,9 +891,6 @@ function mountScrollWorld(container, config) {
           const on = settled && Math.abs(t - r.t) < r.window && r.img.complete && r.img.naturalWidth > 0;
           if (on !== r.on) {
             r.on = on;
-            // Enter from just short of the frame (.is-pre, no transition) so it
-            // settles forward like the camera's last metre; leave the other way.
-            if (on) { r.img.classList.add('is-pre'); void r.img.offsetWidth; r.img.classList.remove('is-pre'); }
             r.img.classList.toggle('is-on', on);
           }
           // Same crop as the video under it, or the swap would visibly jump.
@@ -1232,14 +1245,14 @@ function injectCSS() {
   .sw-scene{position:absolute;inset:0;opacity:0;overflow:hidden;will-change:opacity;}
   .sw-scene__video,.sw-scene__still,.sw-scene__rest{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;max-width:none !important;object-fit:cover !important;object-position:center 42%;}
   .sw-scene__still{will-change:transform;transition:opacity .5s ease;} .sw-scene.has-clip .sw-scene__still{opacity:0;} .sw-scene__video{z-index:1;}
-  /* Rest still: a focus pull rather than a plain swap. It eases in from a soft,
-     slightly short frame to sharp and full size, and on leaving defocuses while
-     pushing on, matching the camera's forward motion both ways. The scale
-     property (not transform) because raf owns the inline transform for the
-     zoom crop. */
-  .sw-scene__rest{transform-origin:50% 0%;z-index:2;opacity:0;pointer-events:none;filter:blur(6px);scale:1.012;transition:opacity .45s ease-in,filter .45s ease-in,scale .45s ease-in;}
-  .sw-scene__rest.is-pre{scale:.988;transition:none;}
-  .sw-scene__rest.is-on{opacity:1;filter:blur(0);scale:1;transition:opacity .8s cubic-bezier(.22,.61,.36,1),filter 1.3s cubic-bezier(.22,.61,.36,1),scale 1.3s cubic-bezier(.22,.61,.36,1);}
+  /* Rest still: an opacity fade only, over the same frame of the clip, so it
+     reads as the motion blur clearing once the camera stops. It used to also
+     zoom in from 98.8% and unblur from 6px over 1.3s: a picture breathing
+     while the camera stood still, which read as a swap. It leaves in 0.18s,
+     and a step waits that long before moving (see step()), so the still and
+     the moving clip are never on screen together. */
+  .sw-scene__rest{transform-origin:50% 0%;z-index:2;opacity:0;pointer-events:none;transition:opacity .18s linear;}
+  .sw-scene__rest.is-on{opacity:1;transition:opacity .5s cubic-bezier(.22,.61,.36,1);}
   /* Chrome eases in over the opening frame instead of popping on at mount:
      the topbar, hint, scrollbar and especially the copylayer's side gradient
      appeared in a single frame and read as the screen suddenly going green
