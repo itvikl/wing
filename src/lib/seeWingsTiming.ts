@@ -105,11 +105,27 @@ export const BOULEVARD_ZOOM = { from: 2.3, to: 6.0, scale: 1.12, rampIn: 1.5, ra
 //
 // 3.03 was picked by hand (the boulevard opening up with the tower at its
 // end) rather than by sharpness, so it doesn't follow the rule above, and it
-// stays: the client wants this stop. It had a sharp re-rendered still faded
-// over it, which is gone: the still wasn't the same picture (string lights in
-// the sky, different people), so the world visibly swapped on the way in and
-// back on the way out. The stop now rests on the clip's own frame 72.
+// stays: the client wants this stop. The camera is moving fast there, so the
+// footage is motion-blurred; a sharp still is faded over it while the flight
+// rests (STATION_STILLS below).
 export const STATION_REST_S = [0, 3.03, 5.2, 10.1, 14.9];
+
+// Sharp versions of the clip's own frame at a stop, faded in over the video
+// while the flight rests there (scrollWorld.js's restStills).
+//
+// stop-3.0.webp is frame 144 of the 48fps main.mp4 (frame 72 of the 24fps
+// render, 3.0-3.0208s), deblurred with Nano Banana 2 (OpenArt image2image,
+// prompt: restore this exact frame, nothing added or moved), then aligned
+// onto the frame and colour-matched to it. The previous still was dropped
+// in Nov 2026 for not looking like the same picture. This one keeps the
+// same people and the bulbs where the clip has their streaks. The phone clip
+// is a centre crop of the same frame, so the one still serves both.
+//
+// The 3.03 stop lands at 3.017s of the 14.94s clip, inside frame 144. `t` is
+// that frame's middle and `window` half a 48fps frame, so the still only
+// shows on that exact frame and never over a neighbour the camera has moved
+// on from. Re-make the still if the clip is re-rendered.
+export const STATION_STILLS = [{ t: 3.0104, window: 0.0104, src: '/scroll-world/img/stop-3.0.webp' }];
 
 // From the pool stop on, the camera enters the apartment (pergola, glass
 // doors, living room). That stretch always plays at the clip's own speed: a

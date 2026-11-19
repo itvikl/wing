@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { mountScrollWorld } from '@/lib/scrollWorld';
-import { SECTION_VH, CONN_VH, computeTrackVh, BOULEVARD_ZOOM, STATION_REST_S, FLIGHT_SECONDS, STEP_PLAYBACK_RATE, ENTRY_CALM_FROM_S } from '@/lib/seeWingsTiming';
+import { SECTION_VH, CONN_VH, computeTrackVh, BOULEVARD_ZOOM, STATION_REST_S, STATION_STILLS, FLIGHT_SECONDS, STEP_PLAYBACK_RATE, ENTRY_CALM_FROM_S } from '@/lib/seeWingsTiming';
 import { SeeWingsCues } from './SeeWingsCues';
 import { SeeWingsSplash } from './SeeWingsSplash';
 import type { Locale } from '@/i18n/request';
@@ -216,6 +216,9 @@ export function SeeWingsExperience({
           // Only the single current flight scene has a boulevard to crop; a
           // future second scene wouldn't automatically inherit this window.
           zoomBeats: i === 0 ? [BOULEVARD_ZOOM] : undefined,
+          // Only for the bundled clip: the still is that clip's own frame, so
+          // over a clip swapped in from the admin it would be another picture.
+          restStills: i === 0 && (sceneMedia?.clip || `/scroll-world/vid/${s.id}.mp4`) === '/scroll-world/vid/main.mp4' ? STATION_STILLS : undefined,
           // Linear on purpose. linger (was 0.55) eases scroll→time so the
           // camera settles mid-scene, which suited three short dives with one
           // caption each. With one 15s flight and six captions, mid-scene is
