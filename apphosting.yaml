@@ -60,6 +60,13 @@ env:
       - BUILD
       - RUNTIME
 
+  # Google Tag Manager — the marketing agency's container. Public (it ends up
+  # in the page), so a plain value. Remove these lines to switch it off.
+  - variable: GTM_ID
+    value: GTM-M9VGTJGW
+    availability:
+      - RUNTIME
+
   # Meta Pixel + Conversions API (lead measurement). Off until set:
   #  1. Uncomment META_PIXEL_ID with the pixel's numeric ID (Events Manager →
   #     Data sources). It's public (it ends up in the page), so a plain value.

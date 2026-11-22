@@ -35,6 +35,7 @@ export default async function LocaleLayout({
   // Read at request time (not NEXT_PUBLIC_, which is baked in at build), so
   // the pixel can be switched on in apphosting.yaml without a code change.
   const pixelId = process.env.META_PIXEL_ID?.trim();
+  const gtmId = process.env.GTM_ID?.trim();
 
   return (
     // suppressHydrationWarning: the boot script below adds the visitor's saved
@@ -53,7 +54,7 @@ export default async function LocaleLayout({
           <CustomCursor />
           <AccessibilityProvider>{children}</AccessibilityProvider>
           <WhatsAppFab href={whatsappHref(footer('whatsappLink'), footer('whatsappMessage'))} label={footer('whatsapp')} />
-          <Tracking pixelId={pixelId} />
+          <Tracking pixelId={pixelId} gtmId={gtmId} />
           <EmailChooser />
         </NextIntlClientProvider>
       </body>
