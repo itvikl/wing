@@ -75,6 +75,7 @@ export function projectPageLabels(text: LocaleText): ProjectPageLabels {
     planNote: v(t.pagePlanNote),
     planCta: v(t.pagePlanCta),
     planSoon: v(t.pagePlanSoon),
+    planPdf: v(t.pagePlanPdf),
     barCta: v(t.pageBarCta),
     share: v(t.pageShare),
     shared: v(t.pageShared),

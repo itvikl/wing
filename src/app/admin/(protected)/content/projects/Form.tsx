@@ -43,6 +43,7 @@ const PAGE_FIELDS: [keyof ProjectsLabels, string][] = [
   ['pagePlanNote', "תוכנית: הערה בתחתית"],
   ['pagePlanCta', "תוכנית: קישור לטופס"],
   ['pagePlanSoon', "תוכנית: כשאין עדיין תמונה"],
+  ['pagePlanPdf', "תוכנית: הכפתור כשהתוכנית היא PDF"],
   ['pageBarCta', "טלפון, סרגל תחתון: הכפתור"],
   ['pageShare', "טלפון, סרגל תחתון: שיתוף"],
   ['pageShared', "אחרי העתקת הקישור"],

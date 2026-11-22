@@ -391,7 +391,7 @@ export function ProjectEditor({
                     <CountField label="כמה דירות מהסוג בפרויקט" value={unit.total} onChange={(total) => update({ total })} />
                     <CountField label="כמה נותרו למכירה (0 = אזלו)" value={unit.left} onChange={(left) => update({ left })} />
                   </div>
-                  <ImageUploadField label="תוכנית טיפוסית (תמונה או צילום של התוכנית)" folder="projects" value={unit.plan} onChange={(url) => update({ plan: url })} />
+                  <ImageUploadField label="תוכנית טיפוסית (תמונה, צילום או קובץ PDF של התוכנית)" folder="projects" value={unit.plan} onChange={(url) => update({ plan: url })} allowPdf />
                 </div>
               )}
             />

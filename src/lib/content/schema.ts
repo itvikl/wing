@@ -181,6 +181,7 @@ export const projectsTextSchema = z.object({
   pagePlanNote: z.string().optional(),
   pagePlanCta: z.string().optional(),
   pagePlanSoon: z.string().optional(),
+  pagePlanPdf: z.string().optional(),
   pageBarCta: z.string().optional(),
   pageShare: z.string().optional(),
   pageShared: z.string().optional(),

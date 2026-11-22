@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import { useState } from 'react';
 import type { ProjectView } from '@/lib/projects/schema';
+import { isPdfUrl } from '@/lib/files';
 
 export type UnitLabels = {
   sqm: string;
@@ -14,6 +15,7 @@ export type UnitLabels = {
   planNote: string;
   planCta: string;
   planSoon: string;
+  planPdf: string;
 };
 
 /** "85–92" keeps reading low to high inside a right-to-left line. */
@@ -105,7 +107,24 @@ export function UnitTypes({ units, labels, still = false }: { units: ProjectView
             )}
           </div>
           <div className="relative mt-4 aspect-[4/3] overflow-hidden rounded-lg bg-white">
-            {current.plan ? (
+            {current.plan && isPdfUrl(current.plan) ? (
+              // A PDF can't sit in the page like a picture (phones won't show
+              // one inline), so it opens in its own tab.
+              <a
+                href={current.plan}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center"
+              >
+                <svg aria-hidden viewBox="0 0 24 24" className="h-14 w-14 text-accent-dark" fill="none" stroke="currentColor" strokeWidth="1.2">
+                  <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+                  <path d="M14 3v5h5M9 13h6M9 17h4" />
+                </svg>
+                <span className="rounded-full bg-primary-dark px-6 py-3 text-[15px] text-neutral-100 transition-colors group-hover:bg-accent-dark">
+                  {labels.planPdf}
+                </span>
+              </a>
+            ) : current.plan ? (
               <Image src={current.plan} alt={current.title} fill sizes="(min-width: 1024px) 560px, 100vw" className="object-contain p-2" />
             ) : (
               <span className="absolute inset-0 flex items-center justify-center text-base text-primary-dark/60">{labels.planSoon}</span>
