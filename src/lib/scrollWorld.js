@@ -118,7 +118,8 @@ function mountScrollWorld(container, config) {
   // ---- build the interleaved segment chain: dive0, conn0, dive1, … diveN-1 ----
   const SEGMENTS = [];
   SECTIONS.forEach((s, i) => {
-    const dive = { kind: 'dive', si: i, clip: s.clip, clipM: s.clipMobile, still: s.still, stillM: s.stillMobile,
+    const dive = { kind: 'dive', si: i, clip: s.clip, clipM: s.clipMobile, clipR: s.clipRev, clipRM: s.clipRevMobile,
+                   still: s.still, stillM: s.stillMobile,
                    accent: s.accent, w: s.scroll || DIVE_W, linger: s.linger || 0, zoomBeats: s.zoomBeats || [],
                    restStills: s.restStills || [] };
     SEGMENTS.push(dive);
@@ -294,7 +295,7 @@ function mountScrollWorld(container, config) {
     });
     s.el = scene; s.img = img; s.video = null; s.hasClip = false;
     s.loading = false; s.ready = false; s.cur = 0; s.target = 0; s.visible = false;
-    s.reqFrame = -1;
+    s.reqFrame = -1; s.rev = null; s.revLoading = false; s.revReady = false; s.revFrame = -1;
   });
 
   // per-section copy / route / nav
@@ -313,6 +314,7 @@ function mountScrollWorld(container, config) {
       (s.body ? `<p class="sw-copy__body">${esc(s.body)}</p>` : '') +
       (s.tags && s.tags.length ? `<ul class="sw-copy__tags">${s.tags.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '') +
       (s.cta ? `<div class="sw-copy__cta">${ctaBtns(s.cta)}</div>` : '');
+    c.__empty = !hasCopy;
     copylayer.appendChild(c); copies.push(c);
 
     if (N > 1) {
@@ -460,6 +462,23 @@ function mountScrollWorld(container, config) {
   // gesture. A further gesture while flying back carries on to the stop
   // before, even in 'lock' mode, so a few quick ones rewind to the start.
   const STEP_BACK_SPEED = config.stepBackSpeed || 1;
+  // 'frame': back at exactly one clip frame per screen refresh (1.25x on a
+  // 60Hz screen, 1.875x at 90Hz, 2.5x at 120Hz). At a flat 2x a 60Hz phone
+  // showed 1.6 clip frames per refresh, an uneven 1-2-1-2 that read as the
+  // picture jumping; one frame per refresh never skips or repeats one.
+  const backSpeed = () => {
+    if (STEP_BACK_SPEED !== 'frame') return STEP_BACK_SPEED;
+    return clamp(displayHz() / (config.fps || 24), 1.25, 2.5);
+  };
+  // The screen's refresh rate, from the median rAF interval (see raf),
+  // snapped to the rates phones actually run at.
+  const rafGaps = [];
+  function displayHz() {
+    if (rafGaps.length < 10) return 60;
+    const g = rafGaps.slice().sort((a, b) => a - b)[rafGaps.length >> 1];
+    const hz = 1000 / g;
+    return [60, 90, 120, 144].reduce((best, h) => Math.abs(h - hz) < Math.abs(best - hz) ? h : best, 60);
+  }
   const BACK_MIN_GAP = 0.02;   // fraction of the track: a stop nearer than this behind is skipped
   const chaining = dir => stepping && (STEP_BOOST || (dir < 0 && stepDir < 0));
   // Only inside the flight itself: below its end the real page scrolls natively.
@@ -507,7 +526,8 @@ function mountScrollWorld(container, config) {
     if (targetY == null) return;
     stepSpeed = calm ? stepSpeed : boosting ? Math.min(stepSpeed + 1, STEP_BOOST_MAX) : 1;
     stepTargetY = targetY; stepDir = dir;
-    const speed = stepSpeed * (dir < 0 ? STEP_BACK_SPEED : 1);
+    const speed = stepSpeed * (dir < 0 ? backSpeed() : 1);
+    stepAskedAt = performance.now();
     // A re-aim starts with the camera already moving, so it gets no ramp-up
     // (easing in again would stall it mid-flight). Each ramp costs half its
     // length in distance, so it's added on top to keep the cruise at speed.
@@ -520,17 +540,266 @@ function mountScrollWorld(container, config) {
     // only then move, or the still and the moving clip cross-dissolve into a
     // double picture (the camera is fast at these stops).
     const hold = hideRestStills() ? REST_OUT_MS : 0;
+    // Played rather than scrubbed where the clip allows it (see playStep).
+    const usePlay = canPlay(dir);
     // Released on a timer rather than Lenis' onComplete, which never fires if
     // something stops the animation midway — that would leave every later
-    // gesture ignored for the rest of the visit.
+    // gesture ignored for the rest of the visit. A played step ends itself
+    // when the clip reaches the stop; its timer is only a safety net for a
+    // decoder that stalls, so it's given room.
     clearTimeout(stepTimer);
-    stepTimer = setTimeout(() => { stepping = false; stepTimer = null; }, dur * 1000 + 80 + hold);
+    stepTimer = setTimeout(() => {
+      stepTimer = null;
+      if (play) finishPlay(); else stepping = false;
+    }, (usePlay ? dur * 1600 + 1500 : dur * 1000 + 80) + hold);
     const go = () => {
+      if (usePlay && playStep(targetY, dir, speed, boosting)) return;
+      if (dbgEl) {
+        const s0 = SEGMENTS[0];
+        dbgLog(`${dir > 0 ? 'FWD' : 'BACK'} SCRUBBED (old way)  speed ${speed.toFixed(2)}x\nwhy: ${!PLAY_STEPS ? 'played steps off' : !s0.ready ? 'clip not ready' : dir < 0 ? (s0.rev ? 'reversed clip still loading' : s0.revLoading ? 'reversed clip downloading' : 'no reversed clip') : '?'}`);
+      }
+      // A played step in the other direction that can't carry on as one
+      // (the reversed clip isn't in yet): hand back to the scrub from here.
+      if (play) abortPlay();
       const lenis = window.__lenis;
       if (lenis && lenis.scrollTo) lenis.scrollTo(targetY, { duration: dur, easing, force: true });
       else window.scrollTo({ top: targetY, behavior: 'smooth' });
     };
     if (hold) setTimeout(go, hold); else go();
+  }
+
+  // ---- played steps (`config.playSteps`): a step plays the clip as video
+  // instead of seeking it frame by frame. Scrubbing asks the decoder for a
+  // seek on every frame (48 a second); a phone decoder can't keep up — it
+  // flushes and re-decodes from a keyframe each time — so the flight ran
+  // uneven, and going back (every frame a fresh seek behind the last) was the
+  // worst. Played video runs the decoder forward at the clip's own pace,
+  // which every phone does smoothly. Going back plays a reversed copy of the
+  // clip (`clipRev` / `clipRevMobile`), handed over on the same frame. The
+  // scroll position follows the clip, so the host's captions keep in step,
+  // and the stops land on the same frame as before. Speed is the video's
+  // playbackRate, ramped up at the start and braked into the stop like the
+  // scrubbed step's trapezoid. Single-scene only: the clip's time is the
+  // track. Anything it can't do (no reversed clip yet, play() refused) falls
+  // back to the scrubbed step. ----
+  const PLAY_STEPS = !!config.playSteps && !reduce && NSEG === 1;
+  const RATE_MIN = 0.25;          // a ramp starts and ends here (x the step's speed, floored at 0.25)
+  const RATE_MAX = 4;             // past this the decoder drops frames instead of speeding up
+  const RATE_QUANT = 8;           // playbackRate moves in 1/8 steps, so a ramp sets it a few times, not every frame
+  let play = null;
+  function canPlay(dir) {
+    const s = PLAY_STEPS ? SEGMENTS[0] : null;
+    if (!s || !s.ready || !s.video || autoplaying || !(s.video.duration > 0)) return false;
+    return dir > 0 || (s.revReady && !!s.rev);
+  }
+  const clipFrames = s => Math.max(1, Math.round(s.video.duration * FPS));
+  // The frame of the forward clip on screen right now.
+  function shownFrame(s) {
+    if (play && play.s === s) return frameFor(s, play.t);
+    return s.reqFrame >= 0 ? s.reqFrame : frameFor(s, clamp(s.cur, 0, 0.999) * s.video.duration);
+  }
+  // Runs fn once `v` has painted its seek, or after `ms` regardless.
+  function onceSeeked(v, fn, ms) {
+    let done = false;
+    const run = () => { if (done) return; done = true; v.removeEventListener('seeked', run); clearTimeout(tm); fn(); };
+    const tm = setTimeout(run, ms);
+    v.addEventListener('seeked', run);
+  }
+  function showRev(s, on) { if (s.rev) s.rev.classList.toggle('is-on', on); }
+  function playStep(targetY, dir, speed, boosting) {
+    const s = SEGMENTS[0];
+    const end = totalW * vh;
+    const dur = s.video.duration;
+    const tT = clamp(targetY / end) * dur;
+    speed = Math.min(speed, RATE_MAX);
+    // Re-aimed mid-flight in the same direction: new stop and speed, no
+    // fresh ramp (the camera is already moving).
+    if (play && play.dir === dir) {
+      Object.assign(play, { targetY, tT, speed });
+      return true;
+    }
+    const t0 = play ? play.t : clamp(s.cur, 0, 0.999) * dur;
+    const from = shownFrame(s);
+    // Turning round mid-flight: stop where the camera is, set off the other way.
+    if (play) stopPlayback(play);
+    const p = play = { s, dir, targetY, tT, speed, t: t0, phase: 'arming', ramp: !boosting, startNow: 0, lastNow: 0 };
+    armPlay(p, from);
+    return true;
+  }
+  // Puts the right clip on screen at frame `from`, then sets it playing.
+  function armPlay(p, from) {
+    const s = p.s;
+    const el = p.dir > 0 ? s.video : s.rev;
+    const begin = () => {
+      if (play !== p || disposed) return;
+      showRev(s, p.dir < 0);
+      p.phase = 'playing';
+      p.startNow = performance.now();
+      el.__swPlay = true;
+      el.playbackRate = quantRate(p.ramp ? p.speed * RATE_MIN : p.speed);
+      dbgStart(p, el);
+      const pr = el.play();
+      if (pr && pr.catch) pr.catch(() => { if (play === p) scrubFallback(p); });
+    };
+    if (p.dir < 0) {
+      // The reversed clip's frame k is the forward clip's frame (frames-1-k).
+      // Usually already waiting there (see armRev), so it sets off at once.
+      const want = clipFrames(s) - 1 - from;
+      p.preArmed = s.revFrame === want && !el.seeking && el.readyState >= 2;
+      if (p.preArmed) { begin(); return; }
+      s.revFrame = want;
+      onceSeeked(el, begin, 400);
+      el.currentTime = (want + 0.5) / FPS;
+    } else if (s.rev && s.rev.classList.contains('is-on') || s.reqFrame !== from || el.seeking) {
+      // Coming off the reversed clip (or a seek still landing): the forward
+      // clip shows that frame first, then takes over.
+      s.reqFrame = from;
+      onceSeeked(el, begin, 400);
+      el.currentTime = (from + 0.5) / FPS;
+    } else begin();
+  }
+  const quantRate = r => Math.max(0.25, Math.round(r * RATE_QUANT) / RATE_QUANT);
+  function stopPlayback(p) {
+    for (const v of [p.s.video, p.s.rev]) if (v && v.__swPlay) { v.__swPlay = false; try { v.pause(); } catch (e) {} }
+    // Played on its own, the forward clip stopped between frames: no longer
+    // the frame the last seek asked for, so the next one must seek for real.
+    if (p.dir > 0) p.s.reqFrame = -1;
+    else p.s.revFrame = -1;
+    dbgEnd(p);
+  }
+  // ---- the reversed clip waits on the frame a step back would start from,
+  // so a swipe back sets off at once instead of first seeking it. And Chrome
+  // on Android puts a paused video to sleep after a few seconds (it hands
+  // its hardware decoder back), then takes a while to wake it on the next
+  // seek: the reversed clip sits paused for as long as the reader goes
+  // forward or reads, so a swipe back started late and stuttered. A seek on
+  // the same frame every REV_WARM_MS keeps it awake. It's hidden, so these
+  // seeks never show. ----
+  const REV_WARM_MS = 4000;
+  function armRev(s, force) {
+    if (!s || !s.rev || !s.revReady || play || disposed) return;
+    const want = clipFrames(s) - 1 - shownFrame(s);
+    if (!force && s.revFrame === want) return;
+    s.revFrame = want;
+    try { s.rev.currentTime = (want + 0.5) / FPS; } catch (e) {}
+  }
+  const revWarmTimer = PLAY_STEPS ? setInterval(() => {
+    const s = SEGMENTS[0];
+    if (!play && !stepping && !document.hidden && s.rev && !s.rev.seeking) armRev(s, true);
+  }, REV_WARM_MS) : null;
+  // ---- ?debug=1 (`config.debug`): a small panel with the last step's
+  // numbers, to read off a real phone. ----
+  let dbgEl = null, stepAskedAt = 0;
+  if (config.debug) {
+    dbgEl = el('pre', 'sw-debug');
+    dbgEl.style.cssText = 'position:fixed;left:6px;bottom:6px;z-index:2147483647;margin:0;padding:6px 8px;font:11px/1.35 monospace;color:#0f0;background:rgba(0,0,0,.78);pointer-events:none;white-space:pre;border-radius:4px;max-width:96vw';
+    dbgEl.textContent = 'debug: waiting for a step';
+    document.body.appendChild(dbgEl);
+  }
+  const vq = v => (v && v.getVideoPlaybackQuality) ? v.getVideoPlaybackQuality() : null;
+  function dbgStart(p, v) {
+    if (!dbgEl) return;
+    const q = vq(v);
+    p.dbg = { v, t0: performance.now(), wait: Math.round(performance.now() - stepAskedAt), total: q ? q.totalVideoFrames : 0,
+              dropped: q ? q.droppedVideoFrames : 0, f0: frameFor(p.s, p.t), raw0: v.currentTime, moved: 0 };
+  }
+  function dbgEnd(p) {
+    if (!dbgEl || !p.dbg) return;
+    const d = p.dbg, q = vq(d.v), secs = (performance.now() - d.t0) / 1000;
+    const total = q ? q.totalVideoFrames - d.total : 0, dropped = q ? q.droppedVideoFrames - d.dropped : 0;
+    const frames = Math.abs(frameFor(p.s, p.t) - d.f0);
+    const s = p.s;
+    dbgLog(`${p.dir > 0 ? 'FWD' : 'BACK'} played  speed ${p.speed.toFixed(2)}x  screen ${displayHz()}Hz\n` +
+      `play() after ${d.wait}ms${p.dir < 0 ? (p.preArmed ? ' (pre-armed)' : ' (had to seek)') : ''}, moving after ${d.moved || '?'}ms\n` +
+      `${secs.toFixed(2)}s, ${frames} clip frames, decoded ${total}, dropped ${dropped}\n` +
+      `shown ${secs ? ((total - dropped) / secs).toFixed(1) : 0}/s  ` +
+      `rev ${s.rev ? (s.revReady ? 'ready' : 'loading') : (s.revLoading ? 'downloading' : 'none')}`);
+  }
+  function dbgLog(txt) { if (dbgEl) dbgEl.textContent = txt; }
+  // Called from raf for the playing scene. Moves the scroll to the clip,
+  // sets the speed, and lands the step. Returns the forward clip's time.
+  function tickPlay(now) {
+    const p = play, s = p.s;
+    const dt = p.lastNow ? clamp((now - p.lastNow) / 1000, 0.004, 0.05) : 1 / 60;
+    p.lastNow = now;
+    if (p.phase !== 'playing') return p.t;
+    const dur = s.video.duration;
+    const el = p.dir > 0 ? s.video : s.rev;
+    // Chrome refreshes a playing video's currentTime only every other
+    // display frame, so the scroll (and the host's captions on it) moved in
+    // 30Hz jerks while the picture itself ran smooth. Between refreshes the
+    // clock is carried on at the playback rate, never more than a frame
+    // ahead of the last real reading.
+    const raw = el.currentTime;
+    if (p.dbg && !p.dbg.moved && raw !== p.dbg.raw0) p.dbg.moved = Math.round(now - stepAskedAt);
+    if (raw !== p.raw) { p.raw = raw; p.est = raw; }
+    else if (!el.paused) p.est = Math.min(p.est + el.playbackRate * dt, raw + el.playbackRate / FPS);
+    const t = p.dir > 0 ? p.est : dur - p.est;
+    p.t = clamp(t, 0, dur);
+    const end = totalW * vh;
+    s.cur = s.target = p.t / dur;
+    cutTo(s.cur * end);
+    const rem = p.dir > 0 ? p.tT - p.t : p.t - p.tT;
+    const r = el.playbackRate;
+    // Lands when the next frame would carry it past the stop.
+    if (rem <= r * dt * 0.6 || (p.dir > 0 && el.ended) || (p.dir < 0 && el.ended)) { finishPlay(); return play ? play.t : clamp(s.cur, 0, 0.999) * dur; }
+    // Trapezoid: ramp in over STEP_RAMP_S, cruise at `speed`, brake so it
+    // would come to rest right on the stop (decelerating at speed/STEP_RAMP_S).
+    const e = (now - p.startNow) / 1000;
+    const up = p.ramp ? p.speed * Math.min(1, RATE_MIN + (1 - RATE_MIN) * e / STEP_RAMP_S) : p.speed;
+    const brake = Math.sqrt(2 * p.speed * Math.max(0, rem) / STEP_RAMP_S);
+    const want = quantRate(Math.min(p.speed, up, brake));
+    if (Math.abs(want - r) > 1e-3) el.playbackRate = want;
+    return p.t;
+  }
+  function finishPlay() {
+    const p = play;
+    if (!p) return;
+    play = null;
+    stopPlayback(p);
+    const s = p.s;
+    const end = totalW * vh;
+    s.cur = s.target = clamp(p.targetY / end);
+    const f = frameFor(s, clamp(s.cur, 0, 0.999) * s.video.duration);
+    // The forward clip lands on the stop's exact frame. Back from a reversed
+    // run it shows that frame first, and only then does the reversed clip
+    // step aside, so the hand-over never shows anything in between.
+    if (f !== s.reqFrame || s.video.seeking) {
+      if (s.rev && s.rev.classList.contains('is-on')) onceSeeked(s.video, () => { if (!play) showRev(s, false); }, 400);
+      seekFrame(s, f);
+    } else showRev(s, false);
+    cutTo(p.targetY);
+    clearTimeout(stepTimer); stepTimer = null;
+    stepping = false;
+    // Ready for a swipe back from this stop. A beat later, so the forward
+    // clip's landing seek has the decoder first.
+    setTimeout(() => armRev(s), 150);
+  }
+  // Stops a played step where it is and leaves the forward clip in charge,
+  // for the scrub (or a skip / fly-to-end) to carry on from there.
+  function abortPlay() {
+    const p = play;
+    if (!p) return;
+    play = null;
+    stopPlayback(p);
+    const s = p.s;
+    s.cur = s.target = p.t / s.video.duration;
+    const f = frameFor(s, clamp(s.cur, 0, 0.999) * s.video.duration);
+    if (s.rev && s.rev.classList.contains('is-on')) onceSeeked(s.video, () => { if (!play) showRev(s, false); }, 400);
+    seekFrame(s, f);
+    s.revFrame = -1;
+  }
+  // play() refused (a browser that won't start muted video here): the same
+  // step, scrubbed, from wherever the camera is.
+  function scrubFallback(p) {
+    abortPlay();
+    const lenis = window.__lenis;
+    const y = window.scrollY || window.pageYOffset;
+    const d = Math.max(STEP_MIN_S, STEP_TRACK_S * Math.abs(p.targetY - y) / (totalW * vh) / p.speed + STEP_RAMP_S);
+    clearTimeout(stepTimer);
+    stepTimer = setTimeout(() => { stepping = false; stepTimer = null; }, d * 1000 + 80);
+    if (lenis && lenis.scrollTo) lenis.scrollTo(p.targetY, { duration: d, easing: trapezoid(Math.min(STEP_RAMP_S / d, 0.5), Math.min(STEP_RAMP_S / d, 0.5)), force: true });
+    else window.scrollTo({ top: p.targetY, behavior: 'smooth' });
   }
   // Matches the rest still's fade-out in the CSS (.sw-scene__rest).
   const REST_OUT_MS = 180;
@@ -596,15 +865,25 @@ function mountScrollWorld(container, config) {
   // Lenis treats any touch event as native scroll taking over and stops its
   // running animation. So moves are kept from it while a step is flying, and
   // the swipe's own step starts only after its touchend has reached Lenis.
+  // A swipe back from the top of the page below the flight. The wheel and
+  // the keys cut straight back to the flight's last frame there (see inTail);
+  // a swipe used to scroll the tail natively instead, so it took two swipes
+  // that showed nothing before the flight came back.
+  const tailBack = (e) => touchY0 != null && e.touches && e.touches.length === 1 && e.touches[0].clientY > touchY0 && inTail();
   function onStepTouchMove(e) {
-    if (!stepActive()) return;
+    if (!stepActive()) {
+      if (tailBack(e) && e.cancelable) e.preventDefault();
+      return;
+    }
     if (e.cancelable) e.preventDefault();
     if (stepping) e.stopImmediatePropagation();
   }
   function onStepTouchEnd(e) {
-    if (touchY0 == null || !stepActive()) { touchY0 = null; return; }
+    if (touchY0 == null) return;
     const dy = touchY0 - e.changedTouches[0].clientY;
     touchY0 = null;
+    if (dy <= -SWIPE_MIN_PX && inTail()) { cutTo(lastFrameY()); return; }
+    if (!stepActive()) return;
     if (Math.abs(dy) >= SWIPE_MIN_PX) setTimeout(() => step(dy > 0 ? 1 : -1), 0);
   }
   function onStepKey(e) {
@@ -688,6 +967,7 @@ function mountScrollWorld(container, config) {
     const y = window.scrollY || window.pageYOffset;
     const end = totalW * vh;
     if (reduce || portalLocking || y >= end - 1) return false;
+    abortPlay();
     const dur = Math.max(0.8, FLY_END_MAX_S * (end - y) / end);
     // Borrows the step lock: wheel steps, idle-snap and rest stills all stand
     // aside while it flies.
@@ -714,6 +994,7 @@ function mountScrollWorld(container, config) {
     if (gated) openGate();
     clearTimeout(idleTimer);
     clearTimeout(stepTimer); stepTimer = null; stepping = false;
+    abortPlay();
     hideRestStills();
     return new Promise(resolve => {
       // Two frames: PortalReveal unpins on a React render of its own.
@@ -738,7 +1019,34 @@ function mountScrollWorld(container, config) {
         const objectUrl = URL.createObjectURL(blob);
         objectUrls.push(objectUrl);
         attachVideo(s, objectUrl, 'loadedmetadata');
+        // The reversed copy for played steps back, in the same variant.
+        loadRev(s, url === s.clipM ? s.clipRM : (url === s.clip ? s.clipR : null));
       }).catch(() => { s.loading = false; if (s === gateSeg) openGate(); });
+  }
+
+  // Downloaded after the forward clip (which the gate waits on), so it never
+  // slows the page's opening. Until it's in, steps back are scrubbed.
+  function loadRev(s, url) {
+    if (!PLAY_STEPS || !url || s.revLoading) return;
+    s.revLoading = true;
+    fetch(url).then(r => r.ok ? r.blob() : Promise.reject(new Error('404'))).then(blob => {
+      if (disposed) return;
+      const objectUrl = URL.createObjectURL(blob);
+      objectUrls.push(objectUrl);
+      const v = document.createElement('video');
+      v.className = 'sw-scene__video sw-scene__video--rev';
+      v.muted = true; v.playsInline = true; v.preload = 'auto';
+      v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('aria-hidden', 'true');
+      v.src = objectUrl;
+      v.addEventListener('loadeddata', () => {
+        if (!v.__swPlay) { try { v.pause(); } catch (e) {} }
+        if (userReady) primeVideo(v);
+        // Only a true mirror of the forward clip: same length to the frame.
+        const fwd = s.video && s.video.duration;
+        if (fwd && Math.abs(v.duration - fwd) < 0.5 / FPS) { s.revReady = true; armRev(s, true); }
+      }, { once: true });
+      s.el.appendChild(v); s.rev = v;
+    }).catch(() => {});
   }
 
   // `gateOn` is the media event that lets scroll in. A Blob is already fully
@@ -792,16 +1100,16 @@ function mountScrollWorld(container, config) {
       let outside = 0;
       if (y < s.start) outside = s.start - y; else if (y > s.end) outside = y - s.end;
       const op = smooth(1 - outside / fade);
-      s.el.style.opacity = op; s.visible = op > 0.001;
-      s.el.style.zIndex = (i === ci) ? '120' : String(100 + Math.round(op * 10));
+      css(s.el, 'opacity', op.toFixed(3)); s.visible = op > 0.001;
+      css(s.el, 'zIndex', (i === ci) ? '120' : String(100 + Math.round(op * 10)));
       if (!s.hasClip || !s.ready) {
         // A still standing in for a clip IS that clip's first frame — left
         // untransformed so the video takes over without a jump. Only clip-less
         // stills (reduced motion) keep the shift and slow push-in.
-        if (s.clip && !reduce) s.img.style.transform = 'none';
+        if (s.clip && !reduce) css(s.img, 'transform', 'none');
         else {
           const sc = reduce ? 1 : 1.03 + local * 0.14;
-          s.img.style.transform = `translateX(${stageX - 2}vw) scale(${sc.toFixed(3)})`;
+          css(s.img, 'transform', `translateX(${stageX - 2}vw) scale(${sc.toFixed(3)})`);
         }
       }
     }
@@ -818,9 +1126,12 @@ function mountScrollWorld(container, config) {
       else if (i === N - 1) cop = before ? 0 : smooth(pr / 0.4);       // holds CTA at the end
       else cop = (before || after) ? 0 : smooth(1 - Math.abs(pr - 0.5) / 0.5);
       const c = copies[i];
-      c.style.opacity = cop;
-      c.style.transform = reduce ? 'none' : `translateY(${(0.5 - pr) * 4}vh)`;
-      c.style.pointerEvents = cop > 0.5 ? 'auto' : 'none';
+      // A section without copy of its own (the host renders the captions)
+      // has nothing to fade: skip the per-frame writes.
+      if (c.__empty) continue;
+      css(c, 'opacity', cop.toFixed(3));
+      css(c, 'transform', reduce ? 'none' : `translateY(${((0.5 - pr) * 4).toFixed(2)}vh)`);
+      css(c, 'pointerEvents', cop > 0.5 ? 'auto' : 'none');
     }
 
     const cur = SEGMENTS[ci];
@@ -844,9 +1155,9 @@ function mountScrollWorld(container, config) {
       else container.classList.toggle('sw-done', isDoneNow);
     }
     doneWasActive = isDoneNow;
-    scrollbarFill.style.transform = `scaleX(${clamp(y / (totalW * vh))})`;
-    hint.style.opacity = clamp(1 - y / (0.5 * vh));
-    if (particles) particles.style.transform = `translate3d(0, ${-y * 0.05}px, 0)`;
+    css(scrollbarFill, 'transform', `scaleX(${clamp(y / (totalW * vh)).toFixed(4)})`);
+    css(hint, 'opacity', clamp(1 - y / (0.5 * vh)).toFixed(3));
+    if (particles && particles.firstChild) css(particles, 'transform', `translate3d(0, ${(-y * 0.05).toFixed(1)}px, 0)`);
     ticking = false;
   }
 
@@ -871,7 +1182,12 @@ function mountScrollWorld(container, config) {
     try { s.video.currentTime = (f + 0.5) / FPS; } catch (e) {}
   }
 
+  let lastRafT = 0;
   function raf() {
+    // Screen refresh rate for backSpeed('frame'): the last 30 frame gaps.
+    const nowT = performance.now();
+    if (lastRafT && nowT - lastRafT < 100) { rafGaps.push(nowT - lastRafT); if (rafGaps.length > 30) rafGaps.shift(); }
+    lastRafT = nowT;
     if (disposed) return;
     // Lenis is created by a sibling effect that runs after this mount, so the
     // gate can't stop it up front — catch it here the first frame it exists.
@@ -883,26 +1199,34 @@ function mountScrollWorld(container, config) {
       // cur holds still meanwhile, so a busy decoder slows the camera for a
       // beat instead of skipping frames (measured: letting cur run on doubled
       // the skipped frames on a fast drag).
-      if (s.video.seeking) continue;
-      if (!s.visible && Math.abs(s.cur - s.target) < 0.002) continue;
-      // A step's own easing already shapes the motion; easing again on top
-      // would drag a slow-motion tail past every stop.
-      s.cur += (s.target - s.cur) * (reduce || stepping || INSTANT ? 1 : 0.18);
+      // A played step drives itself (and the scroll) from the clip's time.
+      const stepPlaying = play && play.s === s;
+      if (!stepPlaying && s.video.seeking) continue;
+      if (!stepPlaying && !s.visible && Math.abs(s.cur - s.target) < 0.002) continue;
       const dur = s.video.duration || 1;
       // While autoplay runs the clip plays itself and scroll follows it, so
       // it's never seeked here (that would fight the playback); its time
       // still drives the crop below.
       const playingSelf = autoplaying && s === gateSeg;
-      if (playingSelf) { s.cur = s.video.currentTime / dur; s.reqFrame = -1; }
-      const t = playingSelf ? s.video.currentTime : clamp(s.cur, 0, 0.999) * dur;
-      if (!playingSelf) {
+      let t;
+      if (stepPlaying) t = tickPlay(performance.now());
+      else {
+        // A step's own easing already shapes the motion; easing again on top
+        // would drag a slow-motion tail past every stop.
+        s.cur += (s.target - s.cur) * (reduce || stepping || INSTANT ? 1 : 0.18);
+        if (playingSelf) { s.cur = s.video.currentTime / dur; s.reqFrame = -1; }
+        t = playingSelf ? s.video.currentTime : clamp(s.cur, 0, 0.999) * dur;
+      }
+      if (!playingSelf && !stepPlaying) {
         const f = frameFor(s, t);
         if (f !== s.reqFrame) seekFrame(s, f);
       }
       if (s.zoomBeats.length) {
         const z = zoomForTime(s.zoomBeats, t);
-        s.video.style.transformOrigin = '50% 0%';
-        s.video.style.transform = z > 1.001 ? `scale(${z})` : '';
+        const zt = z > 1.001 ? `scale(${z.toFixed(4)})` : '';
+        css(s.video, 'transformOrigin', '50% 0%');
+        css(s.video, 'transform', zt);
+        if (s.rev) css(s.rev, 'transform', zt);
       }
       if (s.rests.length) {
         // Only once the flight has fully settled: never mid-step, and never
@@ -915,7 +1239,7 @@ function mountScrollWorld(container, config) {
             r.img.classList.toggle('is-on', on);
           }
           // Same crop as the video under it, or the swap would visibly jump.
-          r.img.style.transform = s.video.style.transform;
+          css(r.img, 'transform', s.video.style.transform);
         }
       }
     }
@@ -929,14 +1253,16 @@ function mountScrollWorld(container, config) {
   let userReady = false;
   function primeVideo(v) {
     // Priming ends in pause(), which would stop an autoplaying flight.
-    if (!isMobile() || !v || autoplaying) return;
-    try { const p = v.play(); if (p && p.then) p.then(() => { try { v.pause(); } catch (e) {} }).catch(() => {}); }
+    // A played step already running on it needs no priming, and the
+    // priming's pause() would stop it.
+    if (!isMobile() || !v || autoplaying || v.__swPlay) return;
+    try { const p = v.play(); if (p && p.then) p.then(() => { if (!v.__swPlay) { try { v.pause(); } catch (e) {} } }).catch(() => {}); }
     catch (e) {}
   }
   function onFirstGesture() {
     if (userReady) return;
     userReady = true;
-    SEGMENTS.forEach(s => primeVideo(s.video));
+    SEGMENTS.forEach(s => { primeVideo(s.video); primeVideo(s.rev); });
   }
   window.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
   window.addEventListener('touchstart', onFirstGesture, { once: true, passive: true });
@@ -1116,6 +1442,7 @@ function mountScrollWorld(container, config) {
   function dispose() {
     if (disposed) return;
     openGate();
+    if (play) { stopPlayback(play); play = null; }
     disposed = true;
     window.removeEventListener('scroll', onScroll);
     window.removeEventListener('scroll', onMenuScroll);
@@ -1132,6 +1459,8 @@ function mountScrollWorld(container, config) {
     if (portalTimeout) { clearTimeout(portalTimeout); portalTimeout = null; }
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
     if (stepTimer) { clearTimeout(stepTimer); stepTimer = null; }
+    if (revWarmTimer) clearInterval(revWarmTimer);
+    if (dbgEl) dbgEl.remove();
     window.removeEventListener('wheel', onStepWheel, { capture: true });
     window.removeEventListener('wheel', onInstantWheel, { capture: true });
     if (glideRaf) { cancelAnimationFrame(glideRaf); glideRaf = 0; }
@@ -1147,6 +1476,15 @@ function mountScrollWorld(container, config) {
   }
 
   // ---- helpers ----
+  // Writes an inline style only when it changes. read() and raf run on every
+  // scroll frame, and rewriting unchanged values (~340 writes a second during
+  // a step) kept invalidating the page's style on a phone's main thread.
+  function css(n, prop, val) {
+    const c = n.__swCss || (n.__swCss = {});
+    if (c[prop] === val) return;
+    c[prop] = val;
+    n.style[prop] = val;
+  }
   function el(tag, cls) { const n = document.createElement(tag); if (cls) n.className = cls; return n; }
   function pad(n) { return String(n).padStart(2, '0'); }
   function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
@@ -1267,7 +1605,7 @@ function injectCSS() {
   .sw-stage{position:fixed;inset:0;z-index:10;pointer-events:none;background:var(--sw-bg);}
   .sw-scene{position:absolute;inset:0;opacity:0;overflow:hidden;will-change:opacity;}
   .sw-scene__video,.sw-scene__still,.sw-scene__rest{position:absolute !important;inset:0 !important;width:100% !important;height:100% !important;max-width:none !important;object-fit:cover !important;object-position:center 42%;}
-  .sw-scene__still{will-change:transform;transition:opacity .5s ease;} .sw-scene.has-clip .sw-scene__still{opacity:0;} .sw-scene__video{z-index:1;}
+  .sw-scene__still{will-change:transform;transition:opacity .5s ease;} .sw-scene.has-clip .sw-scene__still{opacity:0;} .sw-scene__video{z-index:1;} .sw-scene__video--rev{transform-origin:50% 0%;opacity:0;pointer-events:none;} .sw-scene__video--rev.is-on{opacity:1;}
   /* Rest still: an opacity fade only, over the same frame of the clip, so it
      reads as the motion blur clearing once the camera stops. It used to also
      zoom in from 98.8% and unblur from 6px over 1.3s: a picture breathing

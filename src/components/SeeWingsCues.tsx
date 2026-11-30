@@ -1,6 +1,7 @@
 'use client';
 
-import { motion, useMotionValueEvent, useScroll, useTransform } from 'framer-motion';
+import { motion, useMotionValueEvent, useTransform } from 'framer-motion';
+import { windowScrollY } from '@/lib/windowScroll';
 import { useState } from 'react';
 import { CUE_BEATS_S, FLIGHT_SECONDS, flightVh } from '@/lib/seeWingsTiming';
 import { Sized, sizeStyle } from '@/lib/textSize';
@@ -60,7 +61,8 @@ export function SeeWingsCues({
   ctaHref: string;
   ctaSize?: number;
 }) {
-  const { scrollY } = useScroll();
+  // One shared scroll value: no page measuring per frame (see windowScroll).
+  const scrollY = windowScrollY();
   const progress = useTransform(scrollY, (y) => Math.min(1, Math.max(0, y / (trackVh * flightVh()))));
   const [active, setActive] = useState(0);
   // This component is scroll-position-driven, entirely separate from the

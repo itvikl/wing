@@ -1,6 +1,7 @@
 'use client';
 
-import { motion, useMotionValueEvent, useScroll, useTransform } from 'framer-motion';
+import { motion, useMotionValueEvent, useTransform } from 'framer-motion';
+import { viewportSize, windowScrollY } from '@/lib/windowScroll';
 import { useEffect, useState, type MouseEvent } from 'react';
 import type Lenis from 'lenis';
 import { flightVh } from '@/lib/seeWingsTiming';
@@ -64,7 +65,8 @@ export function SeeWingsSplash({
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
-  const { scrollY } = useScroll();
+  // One shared scroll value: no page measuring per frame (see windowScroll).
+  const scrollY = windowScrollY();
 
   // Once the real page hands off (PortalReveal fades in the site's own Header,
   // with its own logo), this flying mark needs to get out of the way — it has
@@ -80,13 +82,13 @@ export function SeeWingsSplash({
 
   const progress = useTransform(scrollY, (y) => {
     if (typeof window === 'undefined') return 0;
-    const vh = window.innerHeight;
+    const vh = viewportSize().h;
     return Math.min(1, Math.max(0, y / (0.5 * vh) / FLIGHT_END));
   });
 
   const textOpacity = useTransform(scrollY, (y) => {
     if (typeof window === 'undefined') return 1;
-    const vh = window.innerHeight;
+    const vh = viewportSize().h;
     return Math.max(0, 1 - y / (0.15 * vh));
   });
 
@@ -99,13 +101,13 @@ export function SeeWingsSplash({
   const x = useTransform(progress, (p) => {
     if (typeof window === 'undefined') return 0;
     const isRtl = document.documentElement.dir === 'rtl';
-    const targetLeft = isRtl ? window.innerWidth - TARGET_SIDE - SMALL_WIDTH : TARGET_SIDE;
-    const centerLeft = window.innerWidth / 2 - BIG_WIDTH / 2;
+    const targetLeft = isRtl ? viewportSize().w - TARGET_SIDE - SMALL_WIDTH : TARGET_SIDE;
+    const centerLeft = viewportSize().w / 2 - BIG_WIDTH / 2;
     return centerLeft + (targetLeft - centerLeft) * p;
   });
   const y = useTransform(progress, (p) => {
     if (typeof window === 'undefined') return 0;
-    const centerTop = window.innerHeight / 2 - BIG_HEIGHT / 2;
+    const centerTop = viewportSize().h / 2 - BIG_HEIGHT / 2;
     return centerTop + (TARGET_TOP - centerTop) * p;
   });
 

@@ -34,6 +34,14 @@ export type SeeWingsMedia = {
 // the contact page directly instead of flying the whole film to the form.
 const ROUTED_IDS = new Set(['about', 'projects', 'why-us', 'team', 'faq', 'contact']);
 
+// The flight clip played backwards, frame for frame (ffmpeg -vf reverse, same
+// frame count, size and keyframe spacing as the forward clip). Re-make these
+// whenever main.mp4 / main.mobile.mp4 change.
+const REVERSED: Record<string, string> = {
+  '/scroll-world/vid/main.mp4': '/scroll-world/vid/main.rev.mp4',
+  '/scroll-world/vid/main.mobile.mp4': '/scroll-world/vid/main.mobile.rev.mp4',
+};
+
 const GOLD = '#B58238';
 const GOLD_LIGHT = '#FFBC7D';
 
@@ -200,8 +208,14 @@ export function SeeWingsExperience({
       // Seconds a step takes to cross the whole track — the same
       // single-section assumption as restBeats above.
       stepTrackSeconds: FLIGHT_SECONDS / STEP_PLAYBACK_RATE,
-      // Steps back play at twice that: it's footage the reader has just seen.
-      stepBackSpeed: 2,
+      // Steps back run faster (footage the reader has just seen), at exactly
+      // one clip frame per screen refresh: 1.25x on a 60Hz phone, 2.5x at
+      // 120Hz. A flat 2x showed 1.6 frames per refresh on a 60Hz Android,
+      // and the uneven 1-2-1-2 read as the picture jumping. ?back=2 (any
+      // number) forces a fixed speed to compare.
+      stepBackSpeed: Number(params.get('back')) > 0 ? Number(params.get('back')) : 'frame',
+      // ?debug=1: a panel with each step's numbers, to read off a real phone.
+      debug: params.get('debug') === '1',
       // Touch always boosts (see above). On desktop it's still a trial
       // switch: ?flow=boost lets a gesture mid-flight speed the camera on to
       // a further stop (or turn it back) instead of being ignored, so both
@@ -213,15 +227,25 @@ export function SeeWingsExperience({
       // Native per-section copy/cta is intentionally omitted — the chapter
       // headlines are rendered by SeeWingsCues instead, driven by the same
       // total scroll range (trackVh).
+      // Each step plays the clip as video instead of seeking it frame by
+      // frame, and steps back play a reversed copy (see scrollWorld.js's
+      // played steps): seeking 48 times a second is what phones couldn't keep
+      // up with. ?flow=scrub brings back the scrubbed steps to compare.
+      playSteps: params.get('flow') !== 'scrub',
       sections: sections.map((s, i) => {
         const sceneMedia = media.sections.find((m) => m.id === s.id);
+        const clip = sceneMedia?.clip || `/scroll-world/vid/${s.id}.mp4`;
         return {
           id: s.id,
           label: s.label,
           still: sceneMedia?.still || `/scroll-world/img/${s.id}.webp`,
-          clip: sceneMedia?.clip || `/scroll-world/vid/${s.id}.mp4`,
+          clip,
           stillMobile: sceneMedia?.stillMobile,
           clipMobile: sceneMedia?.clipMobile,
+          // Reversed copies exist only for the bundled clips. A clip swapped in
+          // from the admin has none, so its steps back stay scrubbed.
+          clipRev: REVERSED[clip],
+          clipRevMobile: sceneMedia?.clipMobile ? REVERSED[sceneMedia.clipMobile] : undefined,
           accent: i === sections.length - 1 ? GOLD_LIGHT : GOLD,
           scroll: SECTION_VH,
           // Only the single current flight scene has a boulevard to crop; a
@@ -265,7 +289,15 @@ export function SeeWingsExperience({
     let reachedStop = 0;
     let skipped = false;
     const STOP_STATS = ['stop_1', 'stop_2', 'stop_3', 'stop_4'] as const;
+    // Checked 4 times a second, not on every scroll event: during a step the
+    // scroll moves every display frame, and a per-frame check here was the
+    // page's second-biggest main-thread cost on a phone (it forced a layout).
+    let statsTimer: ReturnType<typeof setTimeout> | null = null;
     const onStatsScroll = () => {
+      if (skipped || statsTimer) return;
+      statsTimer = setTimeout(() => { statsTimer = null; checkStats(); }, 250);
+    };
+    const checkStats = () => {
       if (skipped) return;
       const t = (window.scrollY / (trackVh * flightVh())) * FLIGHT_SECONDS;
       for (let i = reachedStop + 1; i < STATION_REST_S.length && i <= STOP_STATS.length; i++) {
@@ -325,6 +357,7 @@ export function SeeWingsExperience({
       document.removeEventListener('click', onContactClick, true);
       document.removeEventListener('click', onProjectsClick, true);
       window.removeEventListener('scroll', onStatsScroll);
+      if (statsTimer) clearTimeout(statsTimer);
       window.removeEventListener('sw:portal', onStatsEnd);
       engine.dispose();
       Object.keys(SW_THEME_VARS).forEach((k) => root.style.removeProperty(k));

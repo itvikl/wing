@@ -1,7 +1,8 @@
 'use client';
 
-import { motion, useScroll, useSpring, useTransform } from 'framer-motion';
+import { motion, useSpring, useTransform } from 'framer-motion';
 import { flightVh } from '@/lib/seeWingsTiming';
+import { windowScrollY } from '@/lib/windowScroll';
 
 // scrollWorld.js draws its own progress bar (.sw-scrollbar) at this exact
 // fixed position while the flythrough is active, so this one stays hidden
@@ -11,7 +12,15 @@ import { flightVh } from '@/lib/seeWingsTiming';
 // page is revealed immediately instead of gating this behind the portal
 // hand-off (see PortalReveal).
 export function ScrollProgress({ trackVh }: { trackVh: number }) {
-  const { scrollYProgress, scrollY } = useScroll();
+  // Hidden for the whole flight, so it measures nothing and runs no spring
+  // there: the page's height is only read once scroll is past the flight
+  // (see windowScroll for why a per-frame measure mattered on phones).
+  const scrollY = windowScrollY();
+  const scrollYProgress = useTransform(scrollY, (y) => {
+    if (typeof window === 'undefined' || y < trackVh * flightVh() - 1) return 0;
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    return max > 0 ? Math.min(1, y / max) : 0;
+  });
   const scaleX = useSpring(scrollYProgress, { stiffness: 200, damping: 30, restDelta: 0.001 });
   const opacity = useTransform(scrollY, (y) => {
     if (typeof window === 'undefined') return 0;
