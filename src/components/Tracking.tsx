@@ -10,7 +10,7 @@ import { captureAttribution, trackEvent } from '@/lib/tracking';
  * first-touch campaign attribution, and a Contact event for every phone,
  * WhatsApp or email link clicked anywhere on the site — the floating button,
  * the footer, the header and the flight's topbar alike, without each having to
- * report itself.
+ * report itself — and a project_click for every link to a project's page.
  */
 export function Tracking({ pixelId, gtmId }: { pixelId?: string; gtmId?: string }) {
   const pathname = usePathname();
@@ -44,6 +44,11 @@ export function Tracking({ pixelId, gtmId }: { pixelId?: string; gtmId?: string 
             ? 'email'
             : null;
       if (method) trackEvent('Contact', { method });
+      // A click through to a project's page, from the gallery or anywhere
+      // else. Tag Manager only (an engagement signal, not one of Meta's
+      // standard events).
+      const project = href.match(/^\/(?:he\/)?projects\/([^/?#]+)/)?.[1];
+      if (project) window.dataLayer?.push({ event: 'project_click', project });
     };
     document.addEventListener('click', onClick, true);
     return () => document.removeEventListener('click', onClick, true);
