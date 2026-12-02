@@ -60,6 +60,15 @@ env:
       - BUILD
       - RUNTIME
 
+  # Sehel CRM: every lead from the site's forms is forwarded there
+  # (src/lib/leads.ts). Without it the forwarding is skipped silently and
+  # leads stay only in Firestore. A secret, since it alone lets anyone post
+  # leads into the client's CRM.
+  - variable: SEHEL_CRM_PROJECT_ID
+    secret: sehel-crm-project-id
+    availability:
+      - RUNTIME
+
   # Google Tag Manager — the marketing agency's container. Public (it ends up
   # in the page), so a plain value. Remove these lines to switch it off.
   - variable: GTM_ID
