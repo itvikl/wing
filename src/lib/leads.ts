@@ -132,20 +132,42 @@ function hasCampaign(lead: Lead): boolean {
   return !!(a.utm_source || a.utm_medium || a.utm_campaign || a.utm_id || a.gclid || a.gbraid || a.wbraid || a.fbclid || a.gad_source || a.gad_campaignid || a.campaignid);
 }
 
+/** The referring site's domain ("google.com"), or nothing for a direct visit or a link from this site itself. */
+function referrerDomain(lead: Lead): string | undefined {
+  const { referrer, landingUrl } = lead.attribution;
+  if (!referrer) return undefined;
+  try {
+    const host = new URL(referrer).hostname.replace(/^(www|m|l|lm)\./, '');
+    const ownHost = landingUrl ? new URL(landingUrl).hostname.replace(/^(www|m|l|lm)\./, '') : '';
+    return host && host !== ownHost ? host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Sehel's media_source (mandatory): the channel, in the CRM's own Hebrew
- * names. utm_source decides when the ad's URL has one; otherwise the click ID
- * does. A lead without either stays "אתר" (website), as before.
+ * names, then the referring site's domain when there is one ("גוגל /
+ * google.com"). utm_source decides the channel when the ad's URL has one;
+ * otherwise the click ID, otherwise the referrer. A direct visit stays "אתר"
+ * (website), as before.
  */
 function mediaSource(lead: Lead): string {
   const a = lead.attribution;
   const source = a.utm_source?.toLowerCase() ?? '';
-  if (/google|adwords|youtube/.test(source)) return 'גוגל';
-  if (/facebook|^fb$|instagram|^ig$|meta/.test(source)) return 'פייסבוק';
-  if (source) return 'אתר';
-  if (a.gclid || a.gbraid || a.wbraid || a.gad_source || a.gad_campaignid) return 'גוגל';
-  if (a.fbclid) return 'פייסבוק';
-  return 'אתר';
+  const domain = referrerDomain(lead);
+  const isGoogle = /google|adwords|youtube/;
+  const isFacebook = /facebook|^fb$|instagram|^ig$|meta/;
+  const fbDomain = /(^|\.)(facebook\.com|fb\.com|fb\.me|instagram\.com)$/;
+  let channel = 'אתר';
+  if (source) {
+    if (isGoogle.test(source)) channel = 'גוגל';
+    else if (isFacebook.test(source)) channel = 'פייסבוק';
+  } else if (a.gclid || a.gbraid || a.wbraid || a.gad_source || a.gad_campaignid) channel = 'גוגל';
+  else if (a.fbclid) channel = 'פייסבוק';
+  else if (domain && /(^|\.)google\.[a-z.]+$|(^|\.)youtube\.com$/.test(domain)) channel = 'גוגל';
+  else if (domain && fbDomain.test(domain)) channel = 'פייסבוק';
+  return domain ? `${channel} / ${domain}` : channel;
 }
 
 async function syncToSehelCrm(lead: Lead): Promise<{ ok: boolean; leadId?: string }> {
