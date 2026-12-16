@@ -11,17 +11,35 @@ const META_GRAPH_VERSION = 'v23.0';
 
 const optionalText = (max: number) => z.string().trim().max(max).optional().default('');
 
+const short = z.string().max(300).optional();
+const long = z.string().max(1000).optional();
+
 const attributionSchema = z
   .object({
-    utm_source: z.string().max(300).optional(),
-    utm_medium: z.string().max(300).optional(),
-    utm_campaign: z.string().max(300).optional(),
-    utm_content: z.string().max(300).optional(),
-    utm_term: z.string().max(300).optional(),
-    fbclid: z.string().max(500).optional(),
+    utm_source: short,
+    utm_medium: short,
+    utm_campaign: short,
+    utm_content: short,
+    utm_term: short,
+    utm_id: short,
     gclid: z.string().max(500).optional(),
-    landingUrl: z.string().max(1000).optional(),
-    referrer: z.string().max(1000).optional(),
+    gbraid: z.string().max(500).optional(),
+    wbraid: z.string().max(500).optional(),
+    gclidSource: z.enum(['url', 'cookie']).optional(),
+    fbclid: z.string().max(500).optional(),
+    gad_source: short,
+    gad_campaignid: short,
+    campaignid: short,
+    adgroupid: short,
+    keyword: short,
+    matchtype: short,
+    network: short,
+    device: short,
+    creative: short,
+    placement: short,
+    targetid: short,
+    landingUrl: long,
+    referrer: long,
     firstSeen: z.string().max(40).optional(),
   })
   .partial()
@@ -64,39 +82,99 @@ function leadDetails(lead: Lead): string {
     lead.callTime && `Best time to call: ${lead.callTime}${lead.timezone ? ` (${lead.timezone})` : ''}`,
     !lead.callTime && lead.timezone && `Time zone: ${lead.timezone}`,
     `Marketing consent: ${lead.marketingConsent ? 'yes' : 'no'}`,
-    (a.utm_source || a.utm_campaign) &&
-      `Campaign: ${[a.utm_source, a.utm_medium, a.utm_campaign, a.utm_content].filter(Boolean).join(' / ')}`,
+    ...attributionLines(lead),
   ];
   return lines.filter(Boolean).join('\n');
+}
+
+/** Where the lead came from, one "key: value" line each, also in the comment so it shows even if Sehel ignores the separate fields. */
+function attributionLines(lead: Lead): string[] {
+  const fields = sehelAttribution(lead);
+  const lines = Object.entries(fields)
+    .filter(([, value]) => value)
+    .map(([key, value]) => `${key}: ${value}`);
+  return lines.length ? ['--- Source ---', ...lines] : [];
+}
+
+/**
+ * The attribution fields sent to Sehel, by name. Sehel's spec isn't in the
+ * repo: these names follow the URL parameters themselves (snake_case, like
+ * the CRM's own lead_* / ref_url fields) and need confirming with Sehel.
+ */
+function sehelAttribution(lead: Lead): Record<string, string | undefined> {
+  const a = lead.attribution;
+  return {
+    utm_source: a.utm_source,
+    utm_medium: a.utm_medium,
+    utm_campaign: a.utm_campaign,
+    utm_term: a.utm_term,
+    utm_content: a.utm_content,
+    utm_id: a.utm_id,
+    gclid: a.gclid,
+    gbraid: a.gbraid,
+    wbraid: a.wbraid,
+    fbclid: a.fbclid,
+    gad_source: a.gad_source,
+    campaign_id: a.gad_campaignid || a.campaignid,
+    adgroup_id: a.adgroupid,
+    keyword: a.keyword,
+    match_type: a.matchtype,
+    network: a.network,
+    device: a.device,
+    creative: a.creative,
+    placement: a.placement,
+    target_id: a.targetid,
+    referrer: a.referrer,
+    landing_page: a.landingUrl,
+    submit_page: lead.refUrl || undefined,
+    first_visit: a.firstSeen,
+  };
+}
+
+/** True when the visit came from an ad or tagged link, not a plain visit. */
+function hasCampaign(lead: Lead): boolean {
+  const a = lead.attribution;
+  return !!(a.utm_source || a.utm_medium || a.utm_campaign || a.utm_id || a.gclid || a.gbraid || a.wbraid || a.fbclid || a.gad_source || a.gad_campaignid || a.campaignid);
 }
 
 async function syncToSehelCrm(lead: Lead): Promise<{ ok: boolean; leadId?: string }> {
   const projectId = process.env.SEHEL_CRM_PROJECT_ID;
   if (!projectId) return { ok: false };
 
-  // The landing URL keeps the ad's ?utm_ tail, which the page the form was
-  // sent from (often /contact, or a later visit) no longer has.
-  const refUrl = lead.attribution.utm_source || lead.attribution.fbclid ? lead.attribution.landingUrl : lead.refUrl;
+  // The landing URL keeps the ad's ?utm_ / ?gclid tail, which the page the
+  // form was sent from (often /contact, or a later visit) no longer has.
+  const refUrl = hasCampaign(lead) && lead.attribution.landingUrl ? lead.attribution.landingUrl : lead.refUrl;
 
-  try {
+  const base = {
+    project_id: projectId,
+    media_source: 'אתר',
+    lead_name: lead.name,
+    lead_phone: lead.phone,
+    lead_email: lead.email || undefined,
+    lead_comment: leadDetails(lead) || undefined,
+    ref_url: refUrl || undefined,
+  };
+
+  const post = async (body: Record<string, unknown>) => {
     const response = await fetch(SEHEL_CRM_ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: projectId,
-        media_source: 'אתר',
-        lead_name: lead.name,
-        lead_phone: lead.phone,
-        lead_email: lead.email || undefined,
-        lead_comment: leadDetails(lead) || undefined,
-        ref_url: refUrl || undefined,
-      }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(8000),
     });
-    const result = await response.json();
-    if (response.ok && result.status === 'ok') {
-      return { ok: true, leadId: result.leadId };
+    const result = await response.json().catch(() => ({}));
+    return { ok: response.ok && result.status === 'ok', result };
+  };
+
+  try {
+    let { ok, result } = await post({ ...base, ...sehelAttribution(lead) });
+    if (!ok) {
+      // In case Sehel refuses fields it doesn't know: send the lead without
+      // them once more. The attribution is still in lead_comment and ref_url.
+      console.error('Sehel CRM rejected the lead with attribution fields; retrying without them', result);
+      ({ ok, result } = await post(base));
     }
+    if (ok) return { ok: true, leadId: result.leadId };
     console.error('Sehel CRM lead sync rejected', result);
     return { ok: false };
   } catch (error) {

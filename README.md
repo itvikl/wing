@@ -31,3 +31,12 @@ key — keep these secret, never commit `.env.local`.
 `SEHEL_CRM_PROJECT_ID` is the project key for the client's Sehel CRM
 (https://crm.sehel.co.il). Every lead is saved to the Firestore `leads`
 collection regardless; if this var is set, it's also forwarded to Sehel CRM.
+
+Each lead carries its source: UTM tags, Google Ads click IDs (gclid / gbraid /
+wbraid, or the `_gcl_aw` cookie), fbclid, Google campaign / ad group IDs and
+ValueTrack values from the ad URL, the referrer, the landing page and the page
+the form was sent from. They're captured on landing (`src/lib/tracking.ts`,
+kept 90 days in localStorage and a first-party cookie; a new ad click replaces
+them) and sent to Sehel as separate fields plus a "Source" block in
+`lead_comment` (`src/lib/leads.ts`). If Sehel refuses the extra fields, the lead
+is re-sent without them, so attribution still reaches the comment and `ref_url`.

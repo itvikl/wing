@@ -68,42 +68,98 @@ export function newEventId(): string {
   }
 }
 
-/** How the visitor first reached the site, sent with their lead. */
+/** How the visitor reached the site (the latest campaign click), sent with their lead. */
 export type Attribution = {
   utm_source?: string;
   utm_medium?: string;
   utm_campaign?: string;
   utm_content?: string;
   utm_term?: string;
-  fbclid?: string;
+  utm_id?: string;
+  /** Google Ads click IDs: gclid (web), gbraid / wbraid (iOS app / web-to-app). */
   gclid?: string;
+  gbraid?: string;
+  wbraid?: string;
+  /** Read from Google's _gcl_aw cookie when the URL had no gclid. */
+  gclidSource?: 'url' | 'cookie';
+  fbclid?: string;
+  /** Google Ads auto-tagging extras and ValueTrack parameters, when the ad's URL carries them. */
+  gad_source?: string;
+  gad_campaignid?: string;
+  campaignid?: string;
+  adgroupid?: string;
+  keyword?: string;
+  matchtype?: string;
+  network?: string;
+  device?: string;
+  creative?: string;
+  placement?: string;
+  targetid?: string;
   landingUrl?: string;
   referrer?: string;
   firstSeen?: string;
 };
 
 const ATTRIBUTION_KEY = 'wings_attribution';
-const ATTRIBUTION_DAYS = 30;
-const PARAMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid'] as const;
+const ATTRIBUTION_DAYS = 90;
+
+/** URL parameters kept, each under its own name. */
+export const ATTRIBUTION_PARAMS = [
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_content',
+  'utm_term',
+  'utm_id',
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'fbclid',
+  'gad_source',
+  'gad_campaignid',
+  'campaignid',
+  'adgroupid',
+  'keyword',
+  'matchtype',
+  'network',
+  'device',
+  'creative',
+  'placement',
+  'targetid',
+] as const;
+type Param = (typeof ATTRIBUTION_PARAMS)[number];
+
+/** Other spellings agencies use in ad URLs for the same values. */
+const ALIASES: Record<string, Param> = {
+  campaign_id: 'campaignid',
+  adgroup_id: 'adgroupid',
+  ad_group_id: 'adgroupid',
+  utm_keyword: 'keyword',
+};
+
+/** Parameters that mark a visit as coming from a campaign (a new click replaces an older one). */
+const CAMPAIGN_MARKERS: Param[] = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_id', 'gclid', 'gbraid', 'wbraid', 'fbclid', 'gad_source', 'gad_campaignid', 'campaignid'];
 
 /**
- * Remembers the campaign that brought the visitor (first touch, kept 30 days),
- * so a lead sent on a later visit, or after the URL lost its ?utm_ tail on
- * the way to /contact, still says which ad it came from.
+ * Remembers the campaign that brought the visitor (kept 90 days, in
+ * localStorage and a first-party cookie), so a lead sent on a later visit, or
+ * after the URL lost its ?utm_ tail on the way to /contact, still says which
+ * ad it came from. A new campaign click replaces the record (last click wins);
+ * a plain visit, or the next page of this one, keeps it.
  */
 export function captureAttribution() {
   try {
     const url = new URL(window.location.href);
     const fromUrl: Attribution = {};
-    for (const key of PARAMS) {
-      const value = url.searchParams.get(key);
-      if (value) fromUrl[key] = value.slice(0, 300);
-    }
-    const hasCampaign = Object.keys(fromUrl).length > 0;
+    url.searchParams.forEach((value, rawKey) => {
+      const key = rawKey.toLowerCase();
+      const name = (ATTRIBUTION_PARAMS as readonly string[]).includes(key) ? (key as Param) : ALIASES[key];
+      if (name && value && !fromUrl[name]) (fromUrl as Record<string, string>)[name] = value.slice(0, 300);
+    });
+    if (fromUrl.gclid) fromUrl.gclidSource = 'url';
+    const hasCampaign = CAMPAIGN_MARKERS.some((key) => fromUrl[key]);
     const stored = readStored();
     const fresh = !!stored && Date.now() - Date.parse(stored.firstSeen ?? '') < ATTRIBUTION_DAYS * 864e5;
-    // A new campaign click replaces an older visit's record; a plain visit
-    // (or the next page of this one) keeps it.
     if (!hasCampaign && fresh) return;
     const record: Attribution = {
       ...fromUrl,
@@ -111,21 +167,72 @@ export function captureAttribution() {
       referrer: document.referrer.slice(0, 1000) || undefined,
       firstSeen: new Date().toISOString(),
     };
-    localStorage.setItem(ATTRIBUTION_KEY, JSON.stringify(record));
+    store(record);
   } catch {
     // Private mode / blocked storage: the lead simply goes without it.
   }
 }
 
+function store(record: Attribution) {
+  const json = JSON.stringify(record);
+  try {
+    localStorage.setItem(ATTRIBUTION_KEY, json);
+  } catch {
+    // Blocked storage: the cookie below may still hold it.
+  }
+  try {
+    let value = encodeURIComponent(json);
+    // Keep the cookie under the browser's ~4 KB limit: drop the long URLs first.
+    if (value.length > 3500) value = encodeURIComponent(JSON.stringify({ ...record, referrer: undefined, landingUrl: record.landingUrl?.slice(0, 600) }));
+    if (value.length <= 3800) {
+      const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+      document.cookie = `${ATTRIBUTION_KEY}=${value}; Max-Age=${ATTRIBUTION_DAYS * 86400}; Path=/; SameSite=Lax${secure}`;
+    }
+  } catch {
+    // Cookies blocked: localStorage alone.
+  }
+}
+
+function readCookie(name: string): string | undefined {
+  const match = document.cookie.split('; ').find((part) => part.startsWith(`${name}=`));
+  return match ? match.slice(name.length + 1) : undefined;
+}
+
 function readStored(): Attribution | null {
   try {
     const raw = localStorage.getItem(ATTRIBUTION_KEY);
-    return raw ? (JSON.parse(raw) as Attribution) : null;
+    if (raw) return JSON.parse(raw) as Attribution;
+  } catch {
+    // Fall through to the cookie.
+  }
+  try {
+    const cookie = readCookie(ATTRIBUTION_KEY);
+    return cookie ? (JSON.parse(decodeURIComponent(cookie)) as Attribution) : null;
   } catch {
     return null;
   }
 }
 
+/**
+ * Google's own click ID, from the _gcl_aw cookie its tag (via Tag Manager)
+ * keeps for 90 days: "GCL.<timestamp>.<gclid>". Covers a visitor whose
+ * landing URL we didn't see with the gclid, e.g. a record older than 90 days.
+ */
+function gclidFromCookie(): string | undefined {
+  try {
+    const value = readCookie('_gcl_aw');
+    const gclid = value ? decodeURIComponent(value).split('.').slice(2).join('.') : '';
+    return gclid ? gclid.slice(0, 500) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function getAttribution(): Attribution {
-  return readStored() ?? {};
+  const attribution = readStored() ?? {};
+  if (!attribution.gclid && !attribution.gbraid && !attribution.wbraid) {
+    const gclid = gclidFromCookie();
+    if (gclid) return { ...attribution, gclid, gclidSource: 'cookie' };
+  }
+  return attribution;
 }
