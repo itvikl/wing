@@ -37,6 +37,8 @@ wbraid, or the `_gcl_aw` cookie), fbclid, Google campaign / ad group IDs and
 ValueTrack values from the ad URL, the referrer, the landing page and the page
 the form was sent from. They're captured on landing (`src/lib/tracking.ts`,
 kept 90 days in localStorage and a first-party cookie; a new ad click replaces
-them) and sent to Sehel as separate fields plus a "Source" block in
-`lead_comment` (`src/lib/leads.ts`). If Sehel refuses the extra fields, the lead
-is re-sent without them, so attribution still reaches the comment and `ref_url`.
+them). Sehel's lead API has no UTM / click-ID fields, so `src/lib/leads.ts`
+maps them onto what it has: `media_source` (גוגל / פייסבוק / אתר by channel),
+`lead_media_prefix` (the campaign), `ref_url` (the landing URL with its ad
+parameters), `get_adv` (marketing consent), and the full set as a "Source"
+block in `lead_comment`.
