@@ -39,7 +39,7 @@ the form was sent from. They're captured on landing (`src/lib/tracking.ts`,
 kept 90 days in localStorage and a first-party cookie; a new ad click replaces
 them). Sehel's lead API has no UTM / click-ID fields, so `src/lib/leads.ts`
 maps them onto what it has: `media_source` (גוגל / פייסבוק / אתר by channel,
-then the referring site's domain, e.g. "גוגל / google.com"),
+from the ad parameters or the referring site),
 `lead_media_prefix` (the campaign), `ref_url` (the landing URL with its ad
 parameters), `get_adv` (marketing consent), and the full set as a "Source"
 block in `lead_comment`.

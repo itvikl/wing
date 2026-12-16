@@ -146,11 +146,11 @@ function referrerDomain(lead: Lead): string | undefined {
 }
 
 /**
- * Sehel's media_source (mandatory): the channel, in the CRM's own Hebrew
- * names, then the referring site's domain when there is one ("גוגל /
- * google.com"). utm_source decides the channel when the ad's URL has one;
- * otherwise the click ID, otherwise the referrer. A direct visit stays "אתר"
- * (website), as before.
+ * Sehel's media_source (mandatory): just the channel, in the CRM's own Hebrew
+ * names, so its source filter stays a short list. utm_source decides when the
+ * ad's URL has one; otherwise the click ID, otherwise the referring site. Any
+ * other site, or a direct visit, is "אתר" (website), as before. The referring
+ * site itself is in the comment's Source block.
  */
 function mediaSource(lead: Lead): string {
   const a = lead.attribution;
@@ -167,7 +167,7 @@ function mediaSource(lead: Lead): string {
   else if (a.fbclid) channel = 'פייסבוק';
   else if (domain && /(^|\.)google\.[a-z.]+$|(^|\.)youtube\.com$/.test(domain)) channel = 'גוגל';
   else if (domain && fbDomain.test(domain)) channel = 'פייסבוק';
-  return domain ? `${channel} / ${domain}` : channel;
+  return channel;
 }
 
 async function syncToSehelCrm(lead: Lead): Promise<{ ok: boolean; leadId?: string }> {
